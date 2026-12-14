@@ -17,6 +17,7 @@ import { buildLivery } from './gallup-livery.js';
 import { buildCityGrid, restoreCityGrid } from './city-grid.js';
 import { buildOutskirts, paintTown } from './outskirts.js';
 import { buildLandmarks } from './landmarks.js';
+import { DIAG_BLOCK_M } from './diag-m.js';
 import { buildRailways } from './railways.js';
 import { pumpSpots, canopyFootprints, insideCanopy } from './gas-stations.js';
 import { buildParkedCars } from './parked-cars.js';
@@ -2922,6 +2923,7 @@ async function initApp() {
     cameraSystem,
     trafficSystem,
     allBlocks: cityBlocks.allBlocks,
+    questPin: { ...DIAG_BLOCK_M, name: 'The Diag · Block M' },
     onToggle: (open) => {
       mapOpenedAt = open ? performance.now() : null;
       controllerManager.resetInput();

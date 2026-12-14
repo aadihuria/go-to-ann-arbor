@@ -84,4 +84,4 @@ function buildDiagM(group) {
   return true;
 }
 
-export { buildDiagM };
+export { AT as DIAG_BLOCK_M, buildDiagM };

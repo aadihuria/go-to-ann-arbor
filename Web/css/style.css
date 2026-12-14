@@ -1403,6 +1403,13 @@ body[data-mode='helicopter'] .gauge-alt {
   box-shadow: 0 0 0 2px #0b0f14, 0 0 0 3px rgba(255, 255, 255, 0.35);
 }
 
+.quest-swatch {
+  width: 12px;
+  height: 12px;
+  background: #ffcb05;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
 .gps-swatch,
 .bridge-swatch {
   width: 16px;
@@ -1427,7 +1434,7 @@ body[data-mode='helicopter'] .gauge-alt {
 }
 
 @media (max-width: 1360px) {
-  .fullmap-legend { display: none; }
+  .fullmap-legend .legend-item:not(.quest-legend-item) { display: none; }
 }
 
 @media (max-width: 1240px) {
