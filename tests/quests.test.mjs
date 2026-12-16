@@ -149,7 +149,7 @@ test('Books tracks pickup and handoff and preserves progress when switching and 
   assert.equal(restored.quest.interact(), true);
   assert.deepEqual(commits.at(-1), {
     id: 'books-for-class', reward: 125,
-    progress: { trackedId: 'books-for-class', booksStage: 'complete' }
+    progress: { trackedId: 'books-for-class', booksStage: 'complete', arbStage: 'available' }
   });
   assert.equal(restored.displays.at(-1).pin, null);
 });
@@ -178,4 +178,46 @@ test('Books requires an on-foot approach, clears it on teleport, and keeps progr
   writable = true;
   assert.equal(game.quest.interact(), true);
   assert.equal(game.displays.at(-1).pin.name, 'Mason Hall · Room 1437');
+});
+
+test('Arb requires the Geddes gate before its trail junction and awards 175 coins once', () => {
+  const writes = [];
+  const game = makeQuest((id, reward, progress) => {
+    writes.push({ id, reward, progress });
+    return reward;
+  }, { saveProgress: (progress) => { writes.push({ progress }); return true; } });
+  assert.equal(game.quest.track('walk-into-the-arb'), true);
+  assert.equal(game.displays.at(-1).pin.name, 'Nichols Arboretum · Geddes entrance');
+  Object.assign(game.person.position, { x: 1952.6, y: 10, z: 380 });
+  game.move({ z: 372.5 });
+  assert.equal(writes.length, 1);
+
+  Object.assign(game.person.position, { x: 1948.2, z: 428 });
+  game.controller.activeMode = 'cyclist';
+  game.move({ z: 420.1 });
+  game.controller.activeMode = 'person';
+  game.move({ z: 420.1 }); // Dismounting inside the gate does not count.
+  assert.equal(writes.length, 1);
+  game.move({ z: 428 });
+  game.move({ z: 420.1 });
+  assert.equal(game.displays.at(-1).pin.name, 'Nichols Arboretum · Trail junction');
+  const saved = writes.at(-1).progress;
+  assert.equal(saved.arbStage, 'trail');
+
+  const restored = makeQuest((id, reward, progress) => {
+    writes.push({ id, reward, progress });
+    return reward;
+  }, { progress: saved });
+  assert.equal(restored.displays.at(-1).pin.name, 'Nichols Arboretum · Trail junction');
+  Object.assign(restored.person.position, { x: 1952.6, y: 10, z: 372.5 });
+  restored.move({ z: 372 });
+  assert.equal(restored.displays.at(-1).pin.name, 'Nichols Arboretum · Trail junction');
+  restored.move({ z: 380 });
+  restored.move({ z: 372.5 });
+  restored.move({ z: 380 });
+  restored.move({ z: 372.5 });
+  assert.equal(writes.filter((write) => write.id === 'walk-into-the-arb').length, 1);
+  assert.equal(writes.at(-1).reward, 175);
+  assert.equal(writes.at(-1).progress.arbStage, 'complete');
+  assert.equal(restored.displays.at(-1).pin, null);
 });

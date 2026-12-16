@@ -311,3 +311,27 @@ test('Books saves pickup, pays 125 once at handoff, and preserves the existing w
   assert.deepEqual(reloaded.saved.ownedItemIds, [hoodieId]);
   assert.equal(reloaded.saved.selectedMerchId, hoodieId);
 });
+
+test('Arb releases a 400-coin first-clear economy and replay preserves the wallet', () => {
+  const storage = new Map([['playerEconomy', JSON.stringify({
+    coins: 225, claimedQuestIds: [questId, 'books-for-class'],
+    questProgress: { trackedId: 'books-for-class', booksStage: 'complete' }
+  })]]);
+  const finishArb = (game) => {
+    game.place({ x: 1948.2, z: 429 });
+    game.walkTo({ z: 420.1 });
+    game.place({ x: 1952.6, z: 381 });
+    game.walkTo({ z: 372.5 });
+  };
+  const game = makeGame(storage);
+  game.track('walk-into-the-arb');
+  finishArb(game);
+  assert.equal(game.balance, '400 coins');
+  assert.equal(game.saved.questProgress.booksStage, 'complete');
+  const replay = makeGame(storage);
+  replay.track('walk-into-the-arb', true);
+  finishArb(replay);
+  assert.equal(replay.balance, '400 coins');
+  assert.equal(replay.saved.questProgress.arbStage, 'complete');
+  assert.equal(replay.saved.claimedQuestIds.filter((id) => id === 'walk-into-the-arb').length, 1);
+});

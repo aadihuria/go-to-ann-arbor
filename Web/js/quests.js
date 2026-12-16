@@ -7,9 +7,14 @@ const BOOKS = {
   pickup: { x: 646.8, z: -143.9, name: 'North Quad · Course books' },
   delivery: { x: 770, z: 330.8, name: 'Mason Hall · Room 1437' }
 };
+const ARB = {
+  id: 'walk-into-the-arb', name: 'Walk into the Arb', reward: 175,
+  gate: { x: 1948.2, z: 420.1, name: 'Nichols Arboretum · Geddes entrance' },
+  trail: { x: 1952.6, z: 372.5, name: 'Nichols Arboretum · Trail junction' }
+};
 
-function insideEntrance({ x, z }) {
-  return Math.hypot(x - DESTINATION.x, z - DESTINATION.z) <= ARRIVAL_RADIUS;
+function within({ x, z }, point, radius) {
+  return Boolean(point) && Math.hypot(x - point.x, z - point.z) <= radius;
 }
 
 export class QuestPlay {
@@ -23,8 +28,9 @@ export class QuestPlay {
     this.notice = notice;
     this.claimReward = claimReward;
     this.saveProgress = saveProgress;
-    this.trackedId = progress?.trackedId === BOOKS.id ? BOOKS.id : QUEST_ID;
+    this.trackedId = [BOOKS.id, ARB.id].includes(progress?.trackedId) ? progress.trackedId : QUEST_ID;
     this.booksStage = ['pickup', 'delivery', 'complete'].includes(progress?.booksStage) ? progress.booksStage : 'available';
+    this.arbStage = ['gate', 'trail', 'complete'].includes(progress?.arbStage) ? progress.arbStage : 'available';
     this.approach = null;
     this.status = 'available';
     this.updateDisplay();
@@ -46,16 +52,17 @@ export class QuestPlay {
   }
 
   track(id, replay = false) {
-    if (id !== QUEST_ID && id !== BOOKS.id) return false;
-    let booksStage = this.booksStage;
-    if (id === BOOKS.id && (booksStage === 'available' || replay)) booksStage = 'pickup';
-    if (!this.saveProgress({ trackedId: id, booksStage })) {
+    if (![QUEST_ID, BOOKS.id, ARB.id].includes(id)) return false;
+    const booksStage = id === BOOKS.id && (this.booksStage === 'available' || replay) ? 'pickup' : this.booksStage;
+    const arbStage = id === ARB.id && (this.arbStage === 'available' || replay) ? 'gate' : this.arbStage;
+    if (!this.saveProgress({ trackedId: id, booksStage, arbStage })) {
       this.notice('Could not save quest selection. Try again.', 3, 'quest');
       return false;
     }
     if (id === QUEST_ID && replay) this.status = 'available';
     this.trackedId = id;
     this.booksStage = booksStage;
+    this.arbStage = arbStage;
     this.approach = null;
     this.updateDisplay();
     return true;
@@ -67,8 +74,12 @@ export class QuestPlay {
   }
 
   insideBooksPoint({ x, z }) {
-    const pin = this.booksPin;
-    return pin && Math.hypot(x - pin.x, z - pin.z) <= 2.5;
+    return within({ x, z }, this.booksPin, 2.5);
+  }
+
+  get arbPin() {
+    if (this.arbStage === 'complete') return null;
+    return this.arbStage === 'trail' ? ARB.trail : ARB.gate;
   }
 
   interactionHint() {
@@ -84,7 +95,7 @@ export class QuestPlay {
     if (!this.interactionHint()) return false;
     const pickup = this.booksStage === 'pickup';
     const booksStage = pickup ? 'delivery' : 'complete';
-    const progress = { trackedId: this.trackedId, booksStage };
+    const progress = { trackedId: this.trackedId, booksStage, arbStage: this.arbStage };
     const earned = pickup ? 0 : this.claimReward(BOOKS.id, BOOKS.reward, progress);
     if ((pickup && !this.saveProgress(progress)) || earned === null) {
       this.notice('Could not save the books quest. Try again.', 3, 'quest');
@@ -111,7 +122,10 @@ export class QuestPlay {
       if (!this.isWalking(p) || !this.insideBooksPoint(p.position)) this.approach = null;
       return !mapOpen && this.booksPin && this.isWalking(p) && !this.insideBooksPoint(p.position);
     }
-    return this.status === 'active' && !mapOpen && this.isWalking(p) && !insideEntrance(p.position);
+    if (this.trackedId === ARB.id) {
+      return !mapOpen && this.arbPin && this.isWalking(p) && !within(p.position, this.arbPin, 4);
+    }
+    return this.status === 'active' && !mapOpen && this.isWalking(p) && !within(p.position, DESTINATION, ARRIVAL_RADIUS);
   }
 
   afterMovement(wasOutside) {
@@ -121,9 +135,13 @@ export class QuestPlay {
         && this.atGroundLevel(p)) this.approach = { revision: this.controller.teleportRevision };
       return;
     }
+    if (this.trackedId === ARB.id) {
+      this.checkArbArrival(wasOutside);
+      return;
+    }
     if (!wasOutside || this.status !== 'active') return;
     const p = this.controller.entities.person;
-    if (!this.isWalking(p) || !p.speed || !insideEntrance(p.position)) return;
+    if (!this.isWalking(p) || !p.speed || !within(p.position, DESTINATION, ARRIVAL_RADIUS)) return;
     if (!this.atGroundLevel(p)) return;
 
     const earned = this.claimReward(QUEST_ID, REWARD);
@@ -137,6 +155,22 @@ export class QuestPlay {
     this.notice(`Quest Complete · School of Kinesiology${reward}`, 3, 'quest');
   }
 
+  checkArbArrival(wasOutside) {
+    const p = this.controller.entities.person;
+    if (!wasOutside || !this.isWalking(p) || !p.speed || !within(p.position, this.arbPin, 4) || !this.atGroundLevel(p)) return;
+    const gate = this.arbStage === 'gate';
+    const arbStage = gate ? 'trail' : 'complete';
+    const progress = { trackedId: ARB.id, booksStage: this.booksStage, arbStage };
+    const earned = gate ? 0 : this.claimReward(ARB.id, ARB.reward, progress);
+    if ((gate && !this.saveProgress(progress)) || earned === null) {
+      this.notice('Could not save the Arb quest. Step out and walk back in to retry.', 4, 'quest');
+      return;
+    }
+    this.arbStage = arbStage;
+    this.updateDisplay();
+    if (!gate) this.notice(`Quest Complete · ${ARB.name}${earned ? ` · +${earned} coins` : ''}`, 3, 'quest');
+  }
+
   atGroundLevel(p) {
     const { x, y, z } = p.position;
     return Math.abs(y - this.controller.getGroundHeight(x, z, 'person')) <= 0.75;
@@ -144,19 +178,29 @@ export class QuestPlay {
 
   updateDisplay() {
     const books = this.trackedId === BOOKS.id;
-    const active = books ? this.booksStage !== 'complete' : this.status === 'active';
-    const pin = books ? this.booksPin : this.status === 'complete' ? null : active ? DESTINATION : this.startPin;
-    const objective = !books ? 'Walk to the School of Kinesiology' : this.booksStage === 'delivery'
-      ? 'Books collected · Deliver to Mason Hall · Room 1437' : 'Pick up the course books at North Quad';
+    const arb = this.trackedId === ARB.id;
+    const active = arb ? this.arbStage !== 'complete' : books ? this.booksStage !== 'complete' : this.status === 'active';
+    const diagPin = this.status === 'complete' ? null : this.status === 'active' ? DESTINATION : this.startPin;
+    const pin = arb ? this.arbPin : books ? this.booksPin : diagPin;
+    const objectives = {
+      [QUEST_ID]: 'Walk to the School of Kinesiology',
+      [BOOKS.id]: this.booksStage === 'delivery' ? 'Books collected · Deliver to Mason Hall · Room 1437' : 'Pick up the course books at North Quad',
+      [ARB.id]: this.arbStage === 'trail' ? 'Follow the path to the trail junction' : 'Walk through the Geddes entrance to the Arb'
+    };
     this.marker.visible = Boolean(pin);
     if (pin) this.marker.position.set(pin.x, this.markerHeight(pin.x, pin.z), pin.z);
     this.onChange(pin, active, {
-      trackedId: this.trackedId, objective,
+      trackedId: this.trackedId, objective: objectives[this.trackedId],
       booksPickup: books && this.booksStage === 'pickup' ? BOOKS.pickup : null,
-      starts: books ? (this.status === 'available' ? [this.startPin] : []) : this.booksStage === 'available' ? [BOOKS.pickup] : [],
+      starts: [
+        ...(this.trackedId !== QUEST_ID && this.status === 'available' ? [this.startPin] : []),
+        ...(!books && this.booksStage === 'available' ? [BOOKS.pickup] : []),
+        ...(!arb && this.arbStage === 'available' ? [ARB.gate] : [])
+      ],
       entries: [
         { id: QUEST_ID, name: 'Diag to Kinesiology', reward: REWARD, status: this.status },
-        { id: BOOKS.id, name: BOOKS.name, reward: BOOKS.reward, status: this.booksStage }
+        { id: BOOKS.id, name: BOOKS.name, reward: BOOKS.reward, status: this.booksStage },
+        { id: ARB.id, name: ARB.name, reward: ARB.reward, status: this.arbStage }
       ]
     });
   }
