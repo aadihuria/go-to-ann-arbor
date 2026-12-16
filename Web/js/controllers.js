@@ -738,6 +738,7 @@ class ThirdPersonControllerManager {
       this._personStanding?.clear();
     } else person.riding = null;
     const before = this.activeMode;
+    if (before !== mode) this.teleportRevision = (this.teleportRevision ?? 0) + 1;
     this.activeMode = mode;
     if (ridden) {
       ridden.leftEmpty = true;
@@ -771,6 +772,7 @@ class ThirdPersonControllerManager {
   }
 
   teleportActiveTo(x, z, heading = Math.PI, savedAltitude = null) {
+    this.teleportRevision = (this.teleportRevision ?? 0) + 1;
     if (this.entities.person.onBus) { this.traffic?.leaveBus(); this.getOffBus(null); }
     const ent = this.getActiveEntity();
     // (somewhere else from a train's cab: the train is left standing on its line, and the player is there in their

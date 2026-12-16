@@ -743,6 +743,7 @@ class CityMapSystem {
     this.trafficSystem = trafficSystem;
     this.allBlocks = allBlocks;
     this.questPin = null;
+    this.questStarts = [];
     this.onTeleport = onTeleport;
     this.onToggle = onToggle;
 
@@ -1107,8 +1108,16 @@ class CityMapSystem {
 
   // Teleports to a point on the full map, clearing any GPS route (you're there)
   questPinAt({ x, z }) {
-    const pin = this.questPin;
-    return pin && Math.hypot(x - pin.x, z - pin.z) * this.viewZoom <= 12 ? pin : null;
+    let closest = null;
+    let distance = 12 / this.viewZoom;
+    for (const pin of [...this.questStarts, this.questPin]) {
+      if (!pin) continue;
+      const next = Math.hypot(x - pin.x, z - pin.z);
+      if (next > distance) continue;
+      closest = pin;
+      distance = next;
+    }
+    return closest;
   }
 
   teleportAt(mx, my, w, h) {
@@ -1930,6 +1939,7 @@ class CityMapSystem {
     drawPlayerArrow(ctx, -11, 7.5, 8);
     ctx.restore();
 
+    for (const pin of this.questStarts) drawQuestPin(ctx, toX(pin.x), toY(pin.z), 6);
     if (this.questPin) drawQuestPin(ctx, toX(this.questPin.x), toY(this.questPin.z), 9);
 
     ctx.restore();

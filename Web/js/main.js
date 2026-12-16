@@ -1584,6 +1584,8 @@ async function initApp() {
   const elQuestObjective = document.getElementById('hud-quest-objective');
   const elCoinBalance = document.getElementById('hud-coin-balance');
   const storePopover = document.getElementById('store-popover');
+  const questPopover = document.getElementById('quest-popover');
+  const questList = document.getElementById('quest-list');
   const elStoreBalance = document.getElementById('store-balance');
   const elHoodiePrice = document.getElementById('store-hoodie-price');
   const hoodieActionButton = document.getElementById('store-hoodie-action');
@@ -1719,7 +1721,8 @@ async function initApp() {
     if (golf.active) return 'Stop golfing';
     if (fishing.active) return 'Stop fishing';
     if (p.swing) return 'Jump off';
-    if (quest.canStart()) return startQuestWords;
+    const questAction = quest.interactionHint();
+    if (questAction) return questAction;
     if (!p.sitting && teeToPlay(p) >= 0) return 'Play golf';
     if (!p.sitting && spotToFish(p) >= 0) return 'Fish';
     if (trafficSystem.driveBus(p.position.x, p.position.z, 2.5, true)) return 'Drive the bus';
@@ -1798,7 +1801,7 @@ async function initApp() {
     if (mode === 'person' && fishing.active) mode = 'fishing';
     if (mode === 'person' && controllerManager.entities.person.swing) mode = 'swing';
     const pad = on.kind === 'controller';
-    const questHint = mode === 'person' && getInWords === startQuestWords;
+    const questHint = mode === 'person' && getInWords !== '' && getInWords === quest.interactionHint();
     const items = (controlHints[mode] || []).filter((hint) => (pad ? hint.pad : hint.keys) && !(hint.getIn && !getInWords) && !(hint.siren && !sirenCan()) && !(hint.boat && !towWords)).map((hint) => {
       const item = document.createElement('span');
       item.className = 'hint';
@@ -1816,7 +1819,7 @@ async function initApp() {
       }
       const words = document.createElement('span');
       words.className = 'hint-label';
-      words.textContent = startsQuest ? `· ${startQuestWords}` : hint.getIn ? getInWords : hint.getOut && jumpOut ? 'Jump out' : hint.boat ? towWords : hint.getOut && boatLoad ? 'Load the boat'
+      words.textContent = startsQuest ? `· ${getInWords}` : hint.getIn ? getInWords : hint.getOut && jumpOut ? 'Jump out' : hint.boat ? towWords : hint.getOut && boatLoad ? 'Load the boat'
         : hint.siren && controllerManager.entities.car.sirenKind === 'beacon' ? 'Strobes' : hint.does;
       item.appendChild(words);
       return item;
@@ -2190,11 +2193,12 @@ async function initApp() {
     // golf: from a tee, a round; while playing, stopped
     if (was === 'person' && golf.active) { golf.quit(); return; }
     if (was === 'person' && fishing.active) { fishing.quit(); return; }
-    if (quest.start()) {
+    const questAction = quest.interactionHint();
+    if (quest.interact()) {
       getInWords = getInNow();
       renderControlHints(was);
       touchControls.setGetOutWords(getInWords || 'Get in');
-      showNotice('Quest started');
+      if (questAction === startQuestWords) showNotice('Quest started');
       return;
     }
     if (was === 'person' && !p.sitting && !p.swing && !p.fallen && !p.chute && !p.onBus) {
@@ -2973,6 +2977,14 @@ async function initApp() {
     },
     onTeleport: (x, z) => toFishingSpot(x, z) || teleportTo(x, z)
   });
+  const bookStack = new THREE.Group();
+  for (const [i, color] of [0x00274c, 0xbb4937, 0xffcb05].entries()) {
+    const book = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.047, 0.23), new THREE.MeshStandardNodeMaterial({ color }));
+    book.position.y = 0.024 + i * 0.049;
+    book.rotation.y = i * 0.19;
+    bookStack.add(book);
+  }
+  scene.add(bookStack);
   const questMarker = buildQuestMarker();
   scene.add(questMarker);
   const quest = new QuestPlay({
@@ -2981,14 +2993,46 @@ async function initApp() {
     marker: questMarker,
     markerHeight: (x, z) => groundHeight(x, z) + LIFT.lawn + 4.2,
     activityActive: () => golf.active || fishing.active,
-    onChange: (pin, active) => {
+    onChange: (pin, active, view) => {
       mapSystem.questPin = pin;
+      mapSystem.questStarts = view.starts;
       elQuestObjective.hidden = !active;
+      elQuestObjective.textContent = view.objective;
+      showQuestJournal(view);
       renderEconomy();
     },
     notice: showNotice,
-    claimReward: claimQuestReward
+    claimReward: claimQuestReward,
+    progress: playerEconomy.questProgress,
+    saveProgress: saveQuestProgress
   });
+
+  function showQuestJournal(view) {
+    bookStack.visible = Boolean(view.booksPickup);
+    if (view.booksPickup) {
+      const { x, z } = view.booksPickup;
+      bookStack.position.set(x, controllerManager.getGroundHeight(x, z, 'person'), z);
+    }
+    questList.replaceChildren(...view.entries.map((entry) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'pop-item';
+      const title = document.createElement('span');
+      title.textContent = entry.name;
+      const action = document.createElement('span');
+      const replay = entry.status === 'complete';
+      const claimed = playerEconomy.claimedQuestIds.includes(entry.id);
+      const current = view.trackedId === entry.id;
+      action.className = 'pop-sub';
+      action.textContent = replay ? 'Replay' : current ? 'Tracked' : claimed ? 'Track' : `Track · ${entry.reward} coins`;
+      button.disabled = current && !replay;
+      button.append(title, action);
+      button.addEventListener('click', () => {
+        if (quest.track(entry.id, replay)) questPopover.hidePopover();
+      });
+      return button;
+    }));
+  }
 
   function renderEconomy() {
     const coins = playerEconomy.coins;
@@ -3017,6 +3061,12 @@ async function initApp() {
     }
   });
 
+  questPopover.addEventListener('beforetoggle', (event) => {
+    controllerManager.resetInput();
+    controllerManager.keysSuspended = event.newState === 'open' || mapSystem.isFullMapOpen;
+    touchControls.setEnabled(!controllerManager.keysSuspended);
+  });
+
   hoodieActionButton.addEventListener('click', () => {
     const saved = loadPlayerEconomy();
     const owned = saved.ownedItemIds.includes(maizeHoodie.id);
@@ -3040,16 +3090,25 @@ async function initApp() {
     elStoreFeedback.textContent = owned ? 'Maize Hoodie equipped.' : 'Maize Hoodie purchased.';
   });
 
-  function claimQuestReward(id, reward) {
+  function saveQuestProgress(progress) {
+    const updated = { ...loadPlayerEconomy(), questProgress: progress };
+    if (!save(economySaveKey, updated)) return false;
+    playerEconomy = updated;
+    return true;
+  }
+
+  function claimQuestReward(id, reward, progress) {
     const saved = loadPlayerEconomy();
-    if (saved.claimedQuestIds.includes(id)) {
+    const claimed = saved.claimedQuestIds.includes(id);
+    if (claimed && !progress) {
       playerEconomy = saved;
       return 0;
     }
-    const updated = { ...saved, coins: saved.coins + reward, claimedQuestIds: [...saved.claimedQuestIds, id] };
+    const updated = claimed ? saved : { ...saved, coins: saved.coins + reward, claimedQuestIds: [...saved.claimedQuestIds, id] };
+    if (progress) updated.questProgress = progress;
     if (!save(economySaveKey, updated)) return null;
     playerEconomy = updated;
-    return reward;
+    return claimed ? 0 : reward;
   }
   // the road work on the maps: the middle of each closed block
   // bike racks and bus stops, as small dots once zoomed in (city-map.js drawSpots)
@@ -3102,7 +3161,7 @@ async function initApp() {
   window.addEventListener('keydown', (e) => {
     // (with the full map over the city its keys are the map's; a held key's repeats and Cmd, Ctrl or Option with a key
     // are left alone, so holding V doesn't race through the cameras or Cmd+1 change vehicle)
-    if (isTypingInField(e) || mapSystem.isFullMapOpen || storePopover.matches(':popover-open')
+    if (isTypingInField(e) || mapSystem.isFullMapOpen || storePopover.matches(':popover-open') || questPopover.matches(':popover-open')
       || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     switch (e.code) {
       case 'Digit1':
@@ -4146,6 +4205,7 @@ async function initApp() {
     // more each run, until the browser runs out and the sound cuts out)
     dispose() { stopFilling?.(); audioSystem.dispose(); golf.dispose(); fishing.dispose(); groundShade.group.removeFromParent(); groundShade.dispose(); split.second?.dispose(); split.view?.dispose(); document.body.classList.remove('split');
       quest.dispose();
+      bookStack.removeFromParent(); bookStack.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
       cameraSystem.release(); mapSystem.release(); renderPipeline.dispose(); colorGrade.dispose(); ssrPass?.dispose(); aoPass?.dispose(); scenePass.dispose(); } });
   container.appendChild(renderer.domElement);
 }

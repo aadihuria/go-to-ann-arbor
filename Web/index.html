@@ -176,6 +176,7 @@
         <svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="tool-label">Map</span><kbd data-key="KeyM" data-pad="MENU">M</kbd>
       </button>
       <button id="btn-open-store" class="tool-btn" type="button" popovertarget="store-popover">Store</button>
+      <button class="tool-btn" type="button" popovertarget="quest-popover">Quests</button>
       <span class="toolbar-divider" aria-hidden="true"></span>
       <button id="btn-record" class="tool-btn icon-only" type="button" title="Record a video" aria-label="Record a video" aria-pressed="false">
         <svg class="icon" aria-hidden="true"><use href="#i-record"/></svg><span class="rec-time" hidden></span>
@@ -194,6 +195,16 @@
       </button>
     </div>
   </div>
+
+  <section id="quest-popover" class="popover store-popover" popover data-side="below" data-anchor="hud-toolbar" aria-labelledby="quest-title">
+    <div class="store-header">
+      <h2 id="quest-title">Quests</h2>
+      <button class="icon-btn" type="button" popovertarget="quest-popover" popovertargetaction="hide" aria-label="Close quests">
+        <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div id="quest-list"></div>
+  </section>
 
   <section id="store-popover" class="popover store-popover" popover data-side="below" data-anchor="hud-toolbar" aria-labelledby="store-title">
     <div class="store-header">

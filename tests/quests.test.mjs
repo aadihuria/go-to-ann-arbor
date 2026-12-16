@@ -6,7 +6,7 @@ const start = { x: 839.5, y: 10, z: 300.5 };
 const outside = { x: 808, y: 10, z: 226 };
 const inside = { x: 808, y: 10, z: 224 };
 
-function makeQuest(claimReward = () => 100) {
+function makeQuest(claimReward = () => 100, options = {}) {
   const person = { position: { ...start }, grounded: true, speed: 1 };
   const controller = {
     activeMode: 'person',
@@ -27,9 +27,10 @@ function makeQuest(claimReward = () => 100) {
     controller, start, marker,
     markerHeight: () => 14.2,
     activityActive: () => activityActive,
-    onChange: (pin, active) => displays.push({ pin, active }),
+    onChange: (pin, active, view) => displays.push({ pin, active, ...(view?.trackedId === 'books-for-class' ? { view } : {}) }),
     notice: (...args) => notices.push(args),
-    claimReward
+    claimReward,
+    ...options
   });
   return {
     quest, person, controller, marker, displays, notices, cleanup,
@@ -117,4 +118,64 @@ test('quest teardown releases its marker and render resources', () => {
   const { quest, cleanup } = makeQuest();
   quest.dispose();
   assert.deepEqual(cleanup, ['marker', 'geometry', 'material']);
+});
+
+test('Books tracks pickup and handoff and preserves progress when switching and reloading', () => {
+  const commits = [];
+  const game = makeQuest((id, reward, progress) => {
+    commits.push({ id, reward, progress });
+    return reward;
+  }, { saveProgress: (progress) => { commits.push({ progress }); return true; } });
+  const { quest, person, displays } = game;
+  assert.equal(quest.track('books-for-class'), true);
+  assert.equal(displays.at(-1).pin.name, 'North Quad · Course books');
+  assert.equal(quest.interact(), false);
+  Object.assign(person.position, { x: 646.8, y: 10, z: -147 });
+  game.move({ z: -143.9 });
+  assert.equal(quest.interactionHint(), 'Pick up books');
+  assert.equal(quest.interact(), true);
+  assert.equal(displays.at(-1).pin.name, 'Mason Hall · Room 1437');
+  quest.track('diag-to-kinesiology');
+  quest.track('books-for-class');
+  const saved = commits.at(-1).progress;
+  const restored = makeQuest((id, reward, progress) => {
+    commits.push({ id, reward, progress });
+    return reward;
+  }, { progress: saved });
+  assert.equal(restored.displays.at(-1).pin.name, 'Mason Hall · Room 1437');
+  Object.assign(restored.person.position, { x: 770, y: 10, z: 334 });
+  restored.move({ z: 330.8 });
+  assert.equal(restored.quest.interactionHint(), 'Hand in books');
+  assert.equal(restored.quest.interact(), true);
+  assert.deepEqual(commits.at(-1), {
+    id: 'books-for-class', reward: 125,
+    progress: { trackedId: 'books-for-class', booksStage: 'complete' }
+  });
+  assert.equal(restored.displays.at(-1).pin, null);
+});
+
+test('Books requires an on-foot approach, clears it on teleport, and keeps progress retryable', () => {
+  let writable = true;
+  const game = makeQuest(undefined, { saveProgress: () => writable });
+  game.quest.track('books-for-class');
+  Object.assign(game.person.position, { x: 646.8, y: 10, z: -143.9 });
+  game.move({ z: -143.9 });
+  assert.equal(game.quest.interactionHint(), '');
+  game.controller.activeMode = 'car';
+  game.move({ z: -147 });
+  game.move({ z: -143.9 });
+  assert.equal(game.quest.interact(), false);
+  game.controller.activeMode = 'person';
+  game.move({ z: -147 });
+  game.move({ z: -143.9 });
+  game.controller.teleportRevision = 1;
+  assert.equal(game.quest.interact(), false);
+  game.move({ z: -147 });
+  game.move({ z: -143.9 });
+  writable = false;
+  assert.equal(game.quest.interact(), true);
+  assert.equal(game.displays.at(-1).pin.name, 'North Quad · Course books');
+  writable = true;
+  assert.equal(game.quest.interact(), true);
+  assert.equal(game.displays.at(-1).pin.name, 'Mason Hall · Room 1437');
 });

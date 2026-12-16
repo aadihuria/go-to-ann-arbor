@@ -19,7 +19,7 @@ const rules = [
   sourceBlock(diag, /^const AT = .+$/m, 'the Block M anchor') + '\nconst DIAG_BLOCK_M = AT;',
   sourceBlock(main, /^  let getInWords = [\s\S]*?^  let playerEconomy = .+$/m, 'Store state'),
   ...[
-    'loadPlayerEconomy', 'getInNow', 'getInOrOut', 'renderEconomy', 'claimQuestReward'
+    'loadPlayerEconomy', 'getInNow', 'getInOrOut', 'renderEconomy', 'claimQuestReward', 'saveQuestProgress'
   ].map((name) => sourceBlock(main, new RegExp(`^  function ${name}\\([^\\n]*\\n[\\s\\S]*?^  }`, 'm'), name)),
   sourceBlock(main, /^  const questMarker = buildQuestMarker\(\);[\s\S]*?^  \}\);/m, 'quest initialization'),
   sourceBlock(main, /^  storePopover\.addEventListener\('beforetoggle',[\s\S]*?^  \}\);/m, 'Store opening'),
@@ -65,6 +65,7 @@ function makeGame(storage = new Map()) {
   const context = {
     QuestPlay, controllerManager, golf, mapSystem, elQuestObjective, elCoinBalance,
     buildQuestMarker: () => questMarker, scene: { add() {} },
+    showQuestJournal() {},
     elStoreBalance, elHoodiePrice, elStoreFeedback, hoodieActionButton,
     cameraSystem: { initialized: false },
     fishing: { active: false }, parkedCars: {},
@@ -92,6 +93,7 @@ function makeGame(storage = new Map()) {
     ${rules}
     ({
       interact: getInOrOut,
+      track: (id, replay) => quest.track(id, replay),
       hint: getInNow,
       status: () => quest.status,
       move(dt, elapsed) { ${movement} }
@@ -279,4 +281,33 @@ test('failed purchase and equip writes leave the last saved balance and outfit i
   assert.equal(game.equipped, false);
   assert.equal(game.hoodieActionButton.textContent, 'Equip');
   assert.match(game.elStoreFeedback.textContent, /Could not save the outfit/);
+});
+
+test('Books saves pickup, pays 125 once at handoff, and preserves the existing wallet and hoodie', () => {
+  const storage = new Map([['playerEconomy', JSON.stringify({
+    coins: 20, claimedQuestIds: [questId], ownedItemIds: [hoodieId], selectedMerchId: hoodieId
+  })]]);
+  const game = makeGame(storage);
+  game.track('books-for-class');
+  game.place({ x: 646.8, z: -148 });
+  game.walkTo({ z: -143.9 });
+  game.interact();
+  assert.equal(game.saved.questProgress.booksStage, 'delivery');
+
+  const reloaded = makeGame(storage);
+  assert.equal(reloaded.mapSystem.questPin.name, 'Mason Hall · Room 1437');
+  assert.equal(reloaded.equipped, true);
+  reloaded.place({ x: 770, z: 335 });
+  reloaded.walkTo({ z: 330.8 });
+  reloaded.failSaves(true);
+  reloaded.interact();
+  assert.equal(reloaded.saved.questProgress.booksStage, 'delivery');
+  assert.equal(reloaded.balance, '20 coins');
+  reloaded.failSaves(false);
+  reloaded.interact();
+  assert.equal(reloaded.saved.questProgress.booksStage, 'complete');
+  assert.equal(reloaded.balance, '145 coins');
+  assert.deepEqual(reloaded.saved.claimedQuestIds, [questId, 'books-for-class']);
+  assert.deepEqual(reloaded.saved.ownedItemIds, [hoodieId]);
+  assert.equal(reloaded.saved.selectedMerchId, hoodieId);
 });
