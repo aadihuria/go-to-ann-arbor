@@ -41,7 +41,7 @@ function inBuildingApproach({ x, z }, { minX, maxX, minZ, maxZ, radius }) {
 }
 
 export class QuestPlay {
-  constructor({ controller, start, marker, markerHeight, activityActive, onChange, notice, claimReward, progress, saveProgress = () => true }) {
+  constructor({ controller, start, marker, markerHeight, activityActive, onChange, notice, claimReward, progress, claimedQuestIds = [], saveProgress = () => true }) {
     this.controller = controller;
     this.startPin = { x: start.x, z: start.z, name: 'The Diag · Block M' };
     this.marker = marker;
@@ -59,7 +59,8 @@ export class QuestPlay {
       ?? (this.arbStage === 'photo' ? ARB.approaches[0] : null);
     this.arbRide = null;
     this.approach = null;
-    this.status = 'available';
+    this.status = ['active', 'complete'].includes(progress?.diagStage) ? progress.diagStage
+      : claimedQuestIds.includes(QUEST_ID) ? 'complete' : 'available';
     this.updateDisplay();
   }
 
@@ -77,13 +78,14 @@ export class QuestPlay {
     const restartArb = id === ARB.id && (this.arbStage === 'available' || replay);
     const arbStage = restartArb ? 'ride' : this.arbStage;
     const arbApproach = restartArb ? null : this.arbApproach;
-    const changesProgress = id !== this.trackedId || booksStage !== this.booksStage || arbStage !== this.arbStage;
-    const progress = { trackedId: id, booksStage, arbStage, ...(arbApproach ? { arbApproach: arbApproach.id } : {}) };
+    const diagStage = id === QUEST_ID && (this.status === 'available' || replay) ? 'active' : this.status;
+    const changesProgress = id !== this.trackedId || booksStage !== this.booksStage || arbStage !== this.arbStage || diagStage !== this.status;
+    const progress = { trackedId: id, diagStage, booksStage, arbStage, ...(arbApproach ? { arbApproach: arbApproach.id } : {}) };
     if (changesProgress && !this.saveProgress(progress)) {
       this.notice('Could not save quest selection. Try again.', 3, 'quest');
       return false;
     }
-    if (id === QUEST_ID && (this.status === 'available' || replay)) this.status = 'active';
+    this.status = diagStage;
     this.trackedId = id;
     this.booksStage = booksStage;
     this.arbStage = arbStage;
@@ -111,7 +113,7 @@ export class QuestPlay {
 
   get progress() {
     const { trackedId, booksStage, arbStage, arbApproach } = this;
-    return { trackedId, booksStage, arbStage, ...(arbApproach ? { arbApproach: arbApproach.id } : {}) };
+    return { trackedId, diagStage: this.status, booksStage, arbStage, ...(arbApproach ? { arbApproach: arbApproach.id } : {}) };
   }
 
   interactionHint() {
@@ -175,7 +177,7 @@ export class QuestPlay {
     }
     if (this.trackedId === ARB.id) {
       const bike = this.arbStage === 'ride' && !mapOpen ? this.bike : null;
-      if (!bike) {
+      if (!bike || bike.airborne || bike.tumble) {
         this.arbRide = null;
         return false;
       }
@@ -202,7 +204,7 @@ export class QuestPlay {
     if (!this.isWalking(p) || !p.speed || !inBuildingApproach(p.position, KINESIOLOGY)) return;
     if (!this.atGroundLevel(p)) return;
 
-    const earned = this.claimReward(QUEST_ID, REWARD);
+    const earned = this.claimReward(QUEST_ID, REWARD, { ...this.progress, diagStage: 'complete' });
     if (earned === null) {
       this.notice('Could not save reward. Step out and walk back in to retry.', 4, 'quest');
       return;
@@ -216,7 +218,8 @@ export class QuestPlay {
   checkArbRide(previous) {
     const bike = this.bike;
     const revision = this.controller.teleportRevision;
-    const area = bike === previous.bike && revision === previous.revision ? this.arbAreaAt(bike.position) : null;
+    const area = bike === previous.bike && revision === previous.revision && !bike.airborne && !bike.tumble
+      ? this.arbAreaAt(bike.position) : null;
     if (!area) {
       this.arbRide = null;
       return;
@@ -274,6 +277,7 @@ export class QuestPlay {
     if (pin) this.marker.position.set(pin.x, this.markerHeight(pin.x, pin.z), pin.z);
     this.onChange(pin, active, {
       trackedId: this.trackedId, objective: objectives[this.trackedId],
+      hub: this.startPin,
       booksPickup: books && this.booksStage === 'pickup' ? BOOKS.pickup : null,
       arbPhoto: arb && this.arbStage === 'photo' ? this.arbPin : null,
       areas: arb && this.arbStage === 'ride' ? ARB.approaches.map(({ pin }) => pin) : [],

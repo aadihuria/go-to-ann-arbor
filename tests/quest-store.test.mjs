@@ -9,6 +9,8 @@ import { catalogForRewards, itemState, matchesStoreCar, selectedStoreItem, selec
 const main = readFileSync(new URL('../Web/js/main.js', import.meta.url), 'utf8');
 const diag = readFileSync(new URL('../Web/js/diag-m.js', import.meta.url), 'utf8');
 const photo = readFileSync(new URL('../Web/js/quest-photo.js', import.meta.url), 'utf8');
+const cityMap = readFileSync(new URL('../Web/js/city-map.js', import.meta.url), 'utf8');
+const parkedSource = readFileSync(new URL('../Web/js/parked-cars.js', import.meta.url), 'utf8');
 
 function sourceBlock(source, pattern, label) {
   const match = source.match(pattern);
@@ -39,7 +41,7 @@ const inside = { x: 808, y: 10, z: 224 };
 const questId = 'diag-to-kinesiology';
 const hoodieId = 'maize-hoodie';
 
-function makeGame(storage = new Map(), startingCar = { kind: 'sports', hex: 0xffcb05 }) {
+function makeGame(storage = new Map(), startingCar = { kind: 'sports', hex: 0xffcb05 }, parked = []) {
   const person = { position: { ...blockM }, grounded: true, speed: 1 };
   const cyclist = { position: { ...blockM }, speed: 3 };
   const notices = [];
@@ -54,7 +56,6 @@ function makeGame(storage = new Map(), startingCar = { kind: 'sports', hex: 0xff
   const elStoreFeedback = {};
   const cards = new Map();
   const starts = [];
-  const parked = [];
   const golf = { active: false, quit() { this.active = false; } };
   let onStoreToggle;
   let equipped;
@@ -97,7 +98,14 @@ function makeGame(storage = new Map(), startingCar = { kind: 'sports', hex: 0xff
     },
     showStoreCategory() {},
     cameraSystem: { initialized: false },
-    fishing: { active: false }, parkedCars: { take(_car, look) { parked.push(look); } },
+    fishing: { active: false }, parkedCars: {
+      take(_car, look) { parked.push(look); },
+      recallStoreCar(look) {
+        for (let i = parked.length - 1; i >= 0; i--) {
+          if (parked[i].kind === look.kind && parked[i].hex === look.hex) parked.splice(i, 1);
+        }
+      }
+    },
     leaveCurrentCar: () => controllerManager.carLook,
     trafficSystem: { driveBus() {}, boardBus() {} },
     touchControls: { setGetOutWords() {}, setEnabled() {} },
@@ -292,27 +300,28 @@ test('the first completion awards 100 coins and replay after reload cannot award
   assert.match(game.notices.at(-1), /Quest Complete.*\+100 coins/);
   const reloaded = makeGame(game.storage);
   assert.equal(reloaded.balance, '100 coins');
-  reloaded.track(questId);
+  reloaded.track(questId, true);
   reloaded.finishWalk();
   assert.equal(reloaded.status(), 'complete');
   assert.equal(reloaded.balance, '100 coins');
   assert.doesNotMatch(reloaded.notices.at(-1), /\+100 coins/);
-  assert.equal(reloaded.writes, 0);
+  assert.equal(reloaded.writes, 2);
 });
 
 test('a failed reward save preserves the quest and allows a retry', () => {
   const game = makeGame();
   game.track(questId);
+  const accepted = game.saved;
   game.failSaves(true);
   game.finishWalk();
   assert.equal(game.status(), 'active');
   assert.equal(game.balance, '0 coins');
-  assert.equal(game.saved, null);
+  assert.deepEqual(game.saved, accepted);
   assert.match(game.notices.at(-1), /Could not save reward/);
   game.failSaves(false);
   game.finishWalk();
   assert.equal(game.balance, '100 coins');
-  assert.equal(game.writes, 1);
+  assert.equal(game.writes, 2);
 });
 
 test('the Store refreshes the saved wallet and disables an unaffordable Buy', () => {
@@ -495,4 +504,112 @@ test('the equipped car survives reload, waits for a stop, and can be taken out a
   assert.equal(fromBorrowed.controllerManager.carLook.kind, 'sports');
   assert.equal(makeGame(storage).saved.selectedCarId, null);
   assert.equal(fromBorrowed.balance, '185 coins');
+});
+
+test('Drive now removes every copy of the equipped car left behind by earlier swaps', () => {
+  const wagon = { kind: 'wagon', hex: 0x95534e };
+  const borrowed = { kind: 'sedan', hex: 0x333333 };
+  const otherWagon = { kind: 'wagon', hex: 0x123456 };
+  const storage = new Map([['playerEconomy', JSON.stringify({
+    ownedItemIds: ['campus-wagon'], selectedCarId: 'campus-wagon'
+  })]]);
+  const game = makeGame(storage, borrowed, [{ ...wagon }, otherWagon, { ...wagon }]);
+  game.takeOut('campus-wagon');
+  assert.deepEqual(game.parked, [otherWagon, borrowed]);
+  game.parked.push({ ...wagon });
+  game.controllerManager.carLook = borrowed;
+  game.takeOut('campus-wagon');
+  assert.equal(game.parked.filter((car) => car.hex === wagon.hex).length, 0);
+});
+
+test('equipping another personal car at a stop also clears its parked copy', () => {
+  const wagon = { kind: 'wagon', hex: 0x95534e };
+  const storage = new Map([['playerEconomy', JSON.stringify({ ownedItemIds: ['campus-wagon'] })]]);
+  const game = makeGame(storage, undefined, [wagon]);
+  game.actInStore('campus-wagon');
+  assert.equal(game.controllerManager.carLook.kind, 'wagon');
+  assert.deepEqual(game.parked, []);
+});
+
+test('parked Store recalls replay without taking ambient cars of the same model and paint', () => {
+  const take = sourceBlock(parkedSource, /^  function take\([^\n]*\n[\s\S]*?^  }/m, 'parked car take');
+  const replay = sourceBlock(parkedSource, /^  function replay\([^\n]*\n[\s\S]*?^  }/m, 'parked car replay');
+  const recall = sourceBlock(parkedSource, /^  function recallStoreCar\([^\n]*\n[\s\S]*?^  }/m, 'Store car recall');
+  function garage() {
+    const ambient = { kind: 'wagon', hex: 0x95534e, home: [10, 20], collider: {} };
+    const set = { kind: 'wagon', cars: [ambient], left: [], capacity: 10 };
+    const context = {
+      sets: [set], colliders: [ambient.collider], history: [], lastX: 0,
+      specOf: () => ({}), record: (drop) => ({ ...drop, home: [drop.x, drop.z], collider: {} }),
+      rolling: new Set(), goneAt: new Set(), spotKey: (...coords) => coords.join(','),
+      streamed: false, nearest: () => ambient, groundHeight: () => 0, kindNow: (kind) => kind,
+      onColliders() {}
+    };
+    const hooks = runInNewContext(`${take}\n${replay}\n${recall}\n({ take, replay, recall: recallStoreCar })`, context);
+    return { ...hooks, ...context, ambient, set };
+  }
+  const original = garage();
+  const wagon = { kind: 'wagon', hex: 0x95534e, x: 10, z: 20 };
+  original.take(null, wagon);
+  original.take(null, { ...wagon, x: 30 });
+  original.recall(wagon);
+  assert.deepEqual(original.set.cars, [original.ambient]);
+  assert.deepEqual(original.colliders, [original.ambient.collider]);
+  const reloaded = garage();
+  assert.equal(reloaded.replay(JSON.parse(JSON.stringify(original.history))).length, 0);
+  assert.deepEqual(reloaded.set.cars, [reloaded.ambient]);
+  assert.deepEqual(reloaded.colliders, [reloaded.ambient.collider]);
+});
+
+test('Kinesiology acceptance and completion survive reload and an explicit replay pays zero', () => {
+  const game = makeGame();
+  game.track(questId);
+  const walking = makeGame(game.storage);
+  assert.equal(walking.status(), 'active');
+  assert.equal(walking.mapSystem.questPin.name, 'School of Kinesiology · Main Entrance');
+  walking.finishWalk();
+  const complete = makeGame(game.storage);
+  assert.equal(complete.status(), 'complete');
+  assert.equal(complete.balance, '100 coins');
+  complete.track(questId, true);
+  assert.equal(makeGame(game.storage).status(), 'active');
+  complete.finishWalk();
+  assert.equal(makeGame(game.storage).status(), 'complete');
+  assert.equal(complete.balance, '100 coins');
+});
+
+test('a legacy Kinesiology reward restores completion and a failed acceptance can be retried', () => {
+  const legacy = makeGame(new Map([['playerEconomy', JSON.stringify({ coins: 100, claimedQuestIds: [questId] })]]));
+  assert.equal(legacy.status(), 'complete');
+  const fresh = makeGame();
+  fresh.failSaves(true);
+  assert.equal(fresh.track(questId), false);
+  assert.equal(fresh.status(), 'available');
+  assert.equal(fresh.saved, null);
+  fresh.failSaves(false);
+  assert.equal(fresh.track(questId), true);
+  assert.equal(makeGame(fresh.storage).status(), 'active');
+});
+
+test('the player-one minimap keeps Block M through active objectives and completion', () => {
+  const hub = { x: blockM.x, z: blockM.z, name: 'The Diag · Block M' };
+  const objective = { x: 808, z: 260 };
+  const areas = [{ x: 820, z: 250, radius: 35 }, { x: 830, z: 255, radius: 35 }];
+  const draw = sourceBlock(cityMap, /^    if \(r === this && this\.quest[^\n]*\n[\s\S]*?^    }/m, 'minimap quest overlay');
+  function pins(questPin, questAreas = [], playerOne = true) {
+    const calls = [];
+    runInNewContext(`(function () { ${draw} }).call(map)`, {
+      map: { questHub: hub, questPin, questAreas },
+      get r() { return playerOne ? this.map : {}; },
+      ctx: {}, w: 220, h: 150, scale: 1,
+      toX: (x) => x - blockM.x, toY: (z) => z - blockM.z,
+      drawQuestPin: (_ctx, x, z) => calls.push([x, z]), drawQuestRadius() {}
+    });
+    return calls;
+  }
+  assert.deepEqual(pins(hub), [[0, 0]]);
+  assert.deepEqual(pins(null), [[0, 0]]);
+  assert.deepEqual(pins(objective), [[0, 0], [808 - blockM.x, 260 - blockM.z]]);
+  assert.equal(pins(areas[0], areas).length, 3);
+  assert.deepEqual(pins(hub, [], false), []);
 });

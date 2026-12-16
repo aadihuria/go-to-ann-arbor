@@ -3033,6 +3033,7 @@ async function initApp() {
     markerHeight: (x, z) => groundHeight(x, z) + LIFT.lawn + 4.2,
     activityActive: () => golf.active || fishing.active,
     onChange: (pin, active, view) => {
+      mapSystem.questHub = view.hub;
       mapSystem.questPin = pin;
       mapSystem.questStarts = view.starts;
       mapSystem.questAreas = view.areas;
@@ -3044,6 +3045,7 @@ async function initApp() {
     notice: showNotice,
     claimReward: claimQuestReward,
     progress: playerEconomy.questProgress,
+    claimedQuestIds: playerEconomy.claimedQuestIds,
     saveProgress: saveQuestProgress
   });
   applyStoreRide('cyclist');
@@ -3182,13 +3184,13 @@ async function initApp() {
     if (!takeOut && !isPersonalStoreCar(cm.carLook)) return;
     if (!item && isOwnLook(cm.carLook)) return;
     const car = cm.entities.car;
-    if (!matchesStoreCar(cm.carLook, item)) {
-      if (!takeOut && (Math.abs(car.speed) > 0.5 || car.airborne || car.tumble)) {
-        pendingStoreCar = true;
-        return;
-      }
-      cm.restyleCar(item?.look ?? OWN_CAR);
+    const alreadyEquipped = matchesStoreCar(cm.carLook, item);
+    if (!alreadyEquipped && !takeOut && (Math.abs(car.speed) > 0.5 || car.airborne || car.tumble)) {
+      pendingStoreCar = true;
+      return;
     }
+    if (item) parkedCars.recallStoreCar(item.look);
+    if (!alreadyEquipped) cm.restyleCar(item?.look ?? OWN_CAR);
     if (item) car.label = item.name;
     if (cm.activeMode === mode) setDialName(car.label);
   }

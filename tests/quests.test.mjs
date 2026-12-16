@@ -95,7 +95,9 @@ test('only an on-foot ground-level crossing claims a reward', () => {
 
   Object.assign(game.person.position, outside);
   game.move(inside);
-  assert.deepEqual(claims, [['diag-to-kinesiology', 100]]);
+  assert.deepEqual(claims, [['diag-to-kinesiology', 100, {
+    trackedId: 'diag-to-kinesiology', diagStage: 'complete', booksStage: 'available', arbStage: 'available'
+  }]]);
   assert.deepEqual(game.displays.at(-1), { pin: null, active: false });
   assert.equal(game.marker.visible, false);
   assert.deepEqual(game.notices.at(-1), ['Quest Complete · School of Kinesiology · +100 coins', 3, 'quest']);
@@ -153,7 +155,7 @@ test('Books tracks pickup and handoff and preserves progress when switching and 
   assert.equal(restored.quest.interactionHint(), '');
   assert.deepEqual(commits.at(-1), {
     id: 'books-for-class', reward: 125,
-    progress: { trackedId: 'books-for-class', booksStage: 'complete', arbStage: 'available' }
+    progress: { trackedId: 'books-for-class', diagStage: 'active', booksStage: 'complete', arbStage: 'available' }
   });
   assert.equal(restored.displays.at(-1).pin, null);
 });
@@ -290,6 +292,27 @@ test('a rider already within an Arb approach can unlock the photo by riding insi
   assert.equal(game.view.arbPhoto, null);
   for (let z = 445; z >= 438; z--) game.move({ z });
   assert.ok(game.view.arbPhoto);
+});
+
+test('an airborne bike cannot qualify by crossing, landing inside, or flying within an Arb approach', () => {
+  const game = makeQuest();
+  game.quest.track('walk-into-the-arb');
+  game.controller.activeMode = 'cyclist';
+  Object.assign(game.cyclist.position, { x: 1948.2, z: 475 });
+  game.cyclist.airborne = true;
+  game.move({ z: 450 });
+  assert.equal(game.quest.arbStage, 'ride');
+  game.move({ z: 438 });
+  assert.equal(game.quest.arbStage, 'ride');
+  const beforeLanding = game.quest.beforeMovement(false);
+  game.cyclist.airborne = false;
+  game.cyclist.position.z = 430;
+  game.quest.afterMovement(beforeLanding);
+  assert.equal(game.quest.arbStage, 'ride');
+  game.move({ z: 426 });
+  assert.equal(game.quest.arbStage, 'ride');
+  game.move({ z: 423 });
+  assert.equal(game.quest.arbStage, 'photo');
 });
 
 test('an on-foot player already near the unlocked photo can pick it up without a boundary crossing', () => {

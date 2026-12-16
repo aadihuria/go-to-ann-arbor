@@ -754,6 +754,7 @@ class CityMapSystem {
     this.cameraSystem = cameraSystem;
     this.trafficSystem = trafficSystem;
     this.allBlocks = allBlocks;
+    this.questHub = null;
     this.questPin = null;
     this.questStarts = [];
     this.questAreas = [];
@@ -1787,8 +1788,9 @@ class CityMapSystem {
       }
     }
 
-    if (r === this && this.questPin) {
-      const pins = this.questAreas.length ? this.questAreas : [this.questPin];
+    if (r === this && this.questHub) {
+      const pins = this.questAreas.length ? [this.questHub, ...this.questAreas]
+        : this.questPin && this.questPin !== this.questHub ? [this.questHub, this.questPin] : [this.questHub];
       for (const pin of pins) {
         const x = toX(pin.x), y = toY(pin.z);
         if (pin.radius) drawQuestRadius(ctx, x, y, pin.radius * scale);

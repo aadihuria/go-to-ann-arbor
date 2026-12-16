@@ -20,10 +20,10 @@ The build order was **Books for Class**, then **Bike to the Arb**, then the expa
 
 ### Quest flow and navigation
 
-- On foot within 10 m of the Block M, press **F · View Quests**. The full map opened with **M** also has a **Quests** button. The journal starts or tracks any of the three quests and offers **Replay** for completed quests. One quest supplies the HUD objective and the active markers in the world and both maps. The Block M stays marked in the world and full map. Inspecting a quest pin keeps the player in place.
+- On foot within 10 m of the Block M, press **F · View Quests**. The full map opened with **M** also has a **Quests** button. The journal starts or tracks any of the three quests and offers **Replay** for completed quests. One quest supplies the HUD objective and the active markers in the world and both maps. The Block M stays marked in the world, on the full map, and on the minimap whenever it is in view. Inspecting a quest pin keeps the player in place.
 - Books requires an on-foot approach to the stand before **F · Pick up books** appears. The HUD then confirms **Books collected**, and entering the Mason Hall approach on foot completes the delivery. Kinesiology similarly requires walking into its approach. Driving or teleporting into either handoff area leaves the stage pending.
-- The Arb shows both entrance areas on the full map and minimap. On bike arrival, the photo replaces the active world diamond on the path tied to that entrance. Dismount and press **F · Pick up photo** within 9 m at ground level. The pickup works while standing still. Teleporting or stopping inside the biking circle earns no arrival credit. The starting bike qualifies.
-- Switching quests preserves progress. Replay resets the chosen quest and preserves its first-clear claim. Books and Arb resume their saved stages across reloads. Kinesiology can be started again after reload with its reward claim preserved.
+- The Arb shows both entrance areas on the full map and minimap. On bike arrival, the photo replaces the active world diamond on the path tied to that entrance. Dismount and press **F · Pick up photo** within 9 m at ground level. The pickup works while standing still. Teleporting, stopping, or crossing while airborne earns no arrival credit. If you land inside the circle, ride at least 6 m on the ground. The starting bike qualifies.
+- Switching quests preserves progress. Replay resets the chosen quest and preserves its first-clear claim. All three quests resume their saved stages across reloads. Older profiles with a Kinesiology reward claim show that quest as complete.
 
 ### What to challenge
 
@@ -75,9 +75,9 @@ Price tiers reflect product type and vehicle features. Keep the base vehicles us
 | `Web/js/store.js`, `Web/data/store/` | Product prices, eligibility, purchase and equip rules, and product pictures. |
 | `Web/js/controllers.js`, `Web/js/pedestrians.js` | Apply clothing to player rigs and update personal bike and car models. |
 
-The `playerEconomy` record uses `load()` and `save()` from `Web/lamp-game.js`. It stores `coins`, `claimedQuestIds`, `ownedItemIds`, and `questProgress` with the tracked ID, Books stage, Arb stage, and Arb approach. The equipped slots are `selectedMerchId` (legacy field shared by shirts and hoodies), `selectedShoesId`, `selectedPantsId`, `selectedBikeId`, and `selectedCarId`. An unequipped slot is null. A failed save preserves the last confirmed wallet and progress.
+The `playerEconomy` record uses `load()` and `save()` from `Web/lamp-game.js`. It stores `coins`, `claimedQuestIds`, `ownedItemIds`, and `questProgress` with the tracked ID, Kinesiology stage, Books stage, Arb stage, and Arb approach. The equipped slots are `selectedMerchId` (legacy field shared by shirts and hoodies), `selectedShoesId`, `selectedPantsId`, `selectedBikeId`, and `selectedCarId`. An unequipped slot is null. A failed save preserves the last confirmed wallet and progress.
 
-Bike choices apply immediately and are restored on load. Personal car changes apply once the car is stationary. When the player has a borrowed vehicle, **Drive now** leaves it behind and brings out the equipped personal car. Vehicle positions and the active travel mode use the game’s existing player save.
+Bike choices apply immediately and are restored on load. Personal car changes apply once the car is stationary. Applying an equipped Store car clears any parked copies previously left by the player. That removal persists in the parked-car save. When the player has a borrowed vehicle, **Drive now** leaves it behind and brings out the equipped personal car. Vehicle positions and the active travel mode use the game’s existing player save.
 
 ## In-game regression checks
 
