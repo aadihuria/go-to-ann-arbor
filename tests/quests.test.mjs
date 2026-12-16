@@ -3,14 +3,15 @@ import { test } from 'node:test';
 import { QuestPlay } from '../Web/js/quests.js';
 
 const start = { x: 839.5, y: 10, z: 300.5 };
-const outside = { x: 808, y: 10, z: 226 };
+const outside = { x: 808, y: 10, z: 235 };
 const inside = { x: 808, y: 10, z: 224 };
 
 function makeQuest(claimReward = () => 100, options = {}) {
   const person = { position: { ...start }, grounded: true, speed: 1 };
+  const cyclist = { position: { ...start }, speed: 3 };
   const controller = {
     activeMode: 'person',
-    entities: { person },
+    entities: { person, cyclist },
     getGroundHeight: () => 10
   };
   const notices = [];
@@ -23,27 +24,32 @@ function makeQuest(claimReward = () => 100, options = {}) {
     material: { dispose() { cleanup.push('material'); } }
   };
   let activityActive = false;
+  let lastView;
   const quest = new QuestPlay({
     controller, start, marker,
     markerHeight: () => 14.2,
     activityActive: () => activityActive,
-    onChange: (pin, active, view) => displays.push({ pin, active, ...(view?.trackedId === 'books-for-class' ? { view } : {}) }),
+    onChange: (pin, active, view) => {
+      lastView = view;
+      displays.push({ pin, active, ...(view?.trackedId === 'books-for-class' ? { view } : {}) });
+    },
     notice: (...args) => notices.push(args),
     claimReward,
     ...options
   });
   return {
-    quest, person, controller, marker, displays, notices, cleanup,
+    quest, person, cyclist, controller, marker, displays, notices, cleanup,
+    get view() { return lastView; },
     setActivity(value) { activityActive = value; },
     move(position, mapOpen = false) {
       const wasOutside = quest.beforeMovement(mapOpen);
-      Object.assign(person.position, position);
+      Object.assign(controller.activeMode === 'cyclist' ? cyclist.position : person.position, position);
       quest.afterMovement(wasOutside);
     }
   };
 }
 
-test('quest starts within 10 meters on foot and publishes the new destination', () => {
+test('the journal opens within 10 meters on foot and selecting Diag publishes the destination', () => {
   const game = makeQuest();
   const { quest, person, controller, displays, marker } = game;
   assert.equal(displays[0].pin.name, 'The Diag · Block M');
@@ -51,17 +57,16 @@ test('quest starts within 10 meters on foot and publishes the new destination', 
   assert.deepEqual(marker.position.value, [839.5, 14.2, 300.5]);
 
   person.position.x = start.x + 10.01;
-  assert.equal(quest.start(), false);
+  assert.equal(quest.canOpenJournal(), false);
   person.position.x = start.x + 10;
   controller.activeMode = 'car';
-  assert.equal(quest.start(), false);
+  assert.equal(quest.canOpenJournal(), false);
   controller.activeMode = 'person';
   game.setActivity(true);
-  assert.equal(quest.start(), false);
+  assert.equal(quest.canOpenJournal(), false);
   game.setActivity(false);
-  assert.equal(quest.canStart(), true);
-  assert.equal(quest.start(), true);
-  assert.equal(quest.start(), false);
+  assert.equal(quest.canOpenJournal(), true);
+  assert.equal(quest.track('diag-to-kinesiology'), true);
   assert.equal(displays.at(-1).active, true);
   assert.equal(displays.at(-1).pin.name, 'School of Kinesiology · Main Entrance');
   assert.deepEqual(marker.position.value, [808, 14.2, 222.6]);
@@ -70,7 +75,7 @@ test('quest starts within 10 meters on foot and publishes the new destination', 
 test('only an on-foot ground-level crossing claims a reward', () => {
   const claims = [];
   const game = makeQuest((...args) => { claims.push(args); return 100; });
-  game.quest.start();
+  game.quest.track('diag-to-kinesiology');
 
   Object.assign(game.person.position, outside);
   game.controller.activeMode = 'car';
@@ -99,7 +104,7 @@ test('only an on-foot ground-level crossing claims a reward', () => {
 test('a failed save leaves the objective active and an earlier claim completes without another payout', () => {
   const outcomes = [null, 0];
   const game = makeQuest(() => outcomes.shift());
-  game.quest.start();
+  game.quest.track('diag-to-kinesiology');
   Object.assign(game.person.position, outside);
   game.move(inside);
   assert.equal(game.displays.at(-1).active, true);
@@ -130,7 +135,7 @@ test('Books tracks pickup and handoff and preserves progress when switching and 
   assert.equal(quest.track('books-for-class'), true);
   assert.equal(displays.at(-1).pin.name, 'North Quad · Course books');
   assert.equal(quest.interact(), false);
-  Object.assign(person.position, { x: 646.8, y: 10, z: -147 });
+  Object.assign(person.position, { x: 646.8, y: 10, z: -150 });
   game.move({ z: -143.9 });
   assert.equal(quest.interactionHint(), 'Pick up books');
   assert.equal(quest.interact(), true);
@@ -143,10 +148,9 @@ test('Books tracks pickup and handoff and preserves progress when switching and 
     return reward;
   }, { progress: saved });
   assert.equal(restored.displays.at(-1).pin.name, 'Mason Hall · Room 1437');
-  Object.assign(restored.person.position, { x: 770, y: 10, z: 334 });
-  restored.move({ z: 330.8 });
-  assert.equal(restored.quest.interactionHint(), 'Hand in books');
-  assert.equal(restored.quest.interact(), true);
+  Object.assign(restored.person.position, { x: 793, y: 10, z: 330.8 });
+  restored.move({ x: 770 });
+  assert.equal(restored.quest.interactionHint(), '');
   assert.deepEqual(commits.at(-1), {
     id: 'books-for-class', reward: 125,
     progress: { trackedId: 'books-for-class', booksStage: 'complete', arbStage: 'available' }
@@ -162,15 +166,15 @@ test('Books requires an on-foot approach, clears it on teleport, and keeps progr
   game.move({ z: -143.9 });
   assert.equal(game.quest.interactionHint(), '');
   game.controller.activeMode = 'car';
-  game.move({ z: -147 });
+  game.move({ z: -150 });
   game.move({ z: -143.9 });
   assert.equal(game.quest.interact(), false);
   game.controller.activeMode = 'person';
-  game.move({ z: -147 });
+  game.move({ z: -150 });
   game.move({ z: -143.9 });
   game.controller.teleportRevision = 1;
   assert.equal(game.quest.interact(), false);
-  game.move({ z: -147 });
+  game.move({ z: -150 });
   game.move({ z: -143.9 });
   writable = false;
   assert.equal(game.quest.interact(), true);
@@ -180,44 +184,122 @@ test('Books requires an on-foot approach, clears it on teleport, and keeps progr
   assert.equal(game.displays.at(-1).pin.name, 'Mason Hall · Room 1437');
 });
 
-test('Arb requires the Geddes gate before its trail junction and awards 175 coins once', () => {
-  const writes = [];
+test('Arb accepts a moving bike across either approach radius and places the photo by that route', () => {
+  const routes = [
+    { outside: { x: 1948.2, z: 475 }, inside: { x: 1948.2, z: 450 }, approach: 'geddes', photo: { x: 1952.6, z: 372.5 } },
+    { outside: { x: 1730, z: -103 }, inside: { x: 1750, z: -103 }, approach: 'washington-heights', photo: { x: 1806.8, z: -120 } }
+  ];
+  for (const { outside, inside, approach, photo } of routes) {
+    const writes = [];
+    const game = makeQuest(undefined, { saveProgress: (progress) => { writes.push(progress); return true; } });
+    assert.equal(game.quest.track('walk-into-the-arb'), true);
+    assert.match(game.view.objective, /Bike.*Geddes.*Washington Heights/);
+    assert.equal(game.view.areas.length, 2);
+
+    Object.assign(game.person.position, outside);
+    game.move(inside);
+    assert.equal(writes.length, 1, 'walking in does not count');
+    game.controller.activeMode = 'cyclist';
+    Object.assign(game.cyclist.position, inside);
+    game.move({ x: inside.x + 1 });
+    assert.equal(writes.length, 1, 'teleporting into the area does not count');
+    game.move(outside);
+    game.move(inside);
+    assert.equal(writes.at(-1).arbStage, 'photo');
+    assert.equal(writes.at(-1).arbApproach, approach);
+    assert.deepEqual({ x: game.view.arbPhoto.x, z: game.view.arbPhoto.z }, photo);
+    assert.match(game.view.objective, /Dismount.*photo/);
+  }
+});
+
+test('Arb restores the photo after reload and pays 175 only for an on-foot pickup', () => {
+  const claims = [];
   const game = makeQuest((id, reward, progress) => {
-    writes.push({ id, reward, progress });
+    claims.push({ id, reward, progress });
     return reward;
-  }, { saveProgress: (progress) => { writes.push({ progress }); return true; } });
-  assert.equal(game.quest.track('walk-into-the-arb'), true);
-  assert.equal(game.displays.at(-1).pin.name, 'Nichols Arboretum · Geddes entrance');
-  Object.assign(game.person.position, { x: 1952.6, y: 10, z: 380 });
-  game.move({ z: 372.5 });
-  assert.equal(writes.length, 1);
-
-  Object.assign(game.person.position, { x: 1948.2, z: 428 });
+  }, { progress: { trackedId: 'walk-into-the-arb', arbStage: 'photo', arbApproach: 'washington-heights' } });
+  assert.equal(game.view.arbPhoto.x, 1806.8);
   game.controller.activeMode = 'cyclist';
-  game.move({ z: 420.1 });
+  Object.assign(game.cyclist.position, { x: 1806.8, z: -120 });
+  assert.equal(game.quest.interact(), false);
   game.controller.activeMode = 'person';
-  game.move({ z: 420.1 }); // Dismounting inside the gate does not count.
-  assert.equal(writes.length, 1);
-  game.move({ z: 428 });
-  game.move({ z: 420.1 });
-  assert.equal(game.displays.at(-1).pin.name, 'Nichols Arboretum · Trail junction');
-  const saved = writes.at(-1).progress;
-  assert.equal(saved.arbStage, 'trail');
+  Object.assign(game.person.position, { x: 1806.8, z: -126 });
+  game.move({ z: -120 });
+  assert.equal(game.quest.interactionHint(), 'Pick up photo');
+  assert.equal(game.quest.interact(), true);
+  assert.equal(game.quest.interact(), false);
+  assert.equal(claims.length, 1);
+  assert.equal(claims[0].id, 'walk-into-the-arb');
+  assert.equal(claims[0].reward, 175);
+  assert.equal(claims[0].progress.arbStage, 'complete');
+  assert.equal(game.view.arbPhoto, null);
+});
 
-  const restored = makeQuest((id, reward, progress) => {
-    writes.push({ id, reward, progress });
-    return reward;
-  }, { progress: saved });
-  assert.equal(restored.displays.at(-1).pin.name, 'Nichols Arboretum · Trail junction');
-  Object.assign(restored.person.position, { x: 1952.6, y: 10, z: 372.5 });
-  restored.move({ z: 372 });
-  assert.equal(restored.displays.at(-1).pin.name, 'Nichols Arboretum · Trail junction');
-  restored.move({ z: 380 });
-  restored.move({ z: 372.5 });
-  restored.move({ z: 380 });
-  restored.move({ z: 372.5 });
-  assert.equal(writes.filter((write) => write.id === 'walk-into-the-arb').length, 1);
-  assert.equal(writes.at(-1).reward, 175);
-  assert.equal(writes.at(-1).progress.arbStage, 'complete');
-  assert.equal(restored.displays.at(-1).pin, null);
+test('the Block M opens the quest journal regardless of which quest is tracked', () => {
+  const game = makeQuest();
+  assert.equal(game.quest.canOpenJournal(), true);
+  game.quest.track('books-for-class');
+  assert.equal(game.quest.canOpenJournal(), true);
+  game.quest.track('diag-to-kinesiology');
+  assert.equal(game.quest.status, 'active');
+  assert.equal(game.quest.canOpenJournal(), true);
+  game.person.position.x += 10.01;
+  assert.equal(game.quest.canOpenJournal(), false);
+});
+
+test('walking into a Diag-side Mason Hall approach delivers the books automatically', () => {
+  const claims = [];
+  const game = makeQuest((...args) => { claims.push(args); return 125; }, {
+    progress: { trackedId: 'books-for-class', booksStage: 'delivery' }
+  });
+  game.controller.activeMode = 'car';
+  Object.assign(game.person.position, { x: 790, z: 285 });
+  game.move({ x: 776 });
+  game.controller.activeMode = 'person';
+  Object.assign(game.person.position, { x: 775, z: 285 });
+  game.move({ x: 774 });
+  assert.deepEqual(claims, []);
+  Object.assign(game.person.position, { x: 790, z: 285 });
+  game.move({ x: 776 });
+  assert.deepEqual(claims.map(([id, reward]) => [id, reward]), [['books-for-class', 125]]);
+  assert.equal(game.displays.at(-1).pin, null);
+  assert.match(game.notices.at(-1)[0], /Quest Complete.*\+125 coins/);
+});
+
+test('Kinesiology accepts grounded arrivals outside the east, north, and west faces', () => {
+  const routes = [
+    [{ x: 832, z: 180 }, { x: 824 }],
+    [{ x: 780, z: 128 }, { z: 136 }],
+    [{ x: 728, z: 164 }, { x: 736 }]
+  ];
+  for (const [outside, entry] of routes) {
+    const game = makeQuest();
+    game.quest.track('diag-to-kinesiology');
+    Object.assign(game.person.position, outside);
+    game.move(entry);
+    assert.equal(game.quest.status, 'complete');
+    assert.match(game.notices.at(-1)[0], /Quest Complete.*\+100 coins/);
+  }
+});
+
+test('a rider already within an Arb approach can unlock the photo by riding inside it', () => {
+  const game = makeQuest(undefined, { progress: { trackedId: 'walk-into-the-arb', arbStage: 'ride' } });
+  game.controller.activeMode = 'cyclist';
+  Object.assign(game.cyclist.position, { x: 1948.2, z: 446 });
+  game.move({ z: 446 }); // Landing or mounting a stationary bike is insufficient.
+  assert.equal(game.view.arbPhoto, null);
+  for (let z = 445; z >= 438; z--) game.move({ z });
+  assert.ok(game.view.arbPhoto);
+});
+
+test('an on-foot player already near the unlocked photo can pick it up without a boundary crossing', () => {
+  const claims = [];
+  const game = makeQuest((...args) => { claims.push(args); return 175; }, {
+    progress: { trackedId: 'walk-into-the-arb', arbStage: 'photo', arbApproach: 'geddes' }
+  });
+  Object.assign(game.person.position, { x: 1958, z: 372.5 });
+  game.person.speed = 0;
+  assert.equal(game.quest.interactionHint(), 'Pick up photo');
+  assert.equal(game.quest.interact(), true);
+  assert.equal(claims.length, 1);
 });

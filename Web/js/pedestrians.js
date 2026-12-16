@@ -26,7 +26,7 @@ import {
   smoothstep
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CAMPUS_CHINO_COLOR, CAMPUS_SNEAKER_COLOR } from './store.js';
+import { STORE_PANT_COLORS, STORE_SHOE_COLORS, STORE_TOP_COLORS } from './store.js';
 
 // Skinned characters for pedestrian-system.js and the player controllers.
 // Each crowd level uses one instanced draw, with 15-bone poses in a storage buffer and seeded appearance.
@@ -753,7 +753,8 @@ function buildPersonGeometry(detail = 1, hoodie = false) {
 // ============================================================================
 const PACK_COLORS = [0x1f2a44, 0x1c1c1e, 0x55585d, 0xb8952a, 0x5e2430, 0x2f4a3a, 0x00274c, 0x3a3a3a];
 const MAIZE = 0xffcb05, MICHIGAN_BLUE = 0x00274c;
-const STYLE = { MAIZE_BLUE: 2, CASUAL: 4, MAIZE_HOODIE: 8, CAMPUS_SNEAKERS: 16, CAMPUS_CHINOS: 32 };
+// The low three bits are reserved for the female bit and the crowd's two style flags.
+const STYLE = { MAIZE_BLUE: 2, CASUAL: 4, STORE_TOP: 8, STORE_SHOES: 128, STORE_PANTS: 1024 };
 const COAT_COLORS = [0x2b3a52, 0x33332f, 0x8a6a44, 0x5a2f2f, 0x4f5238, 0x6a6a66, 0x222024, 0x7d3f22];
 const COAT_COLORS_F = [0x7a2630, 0xb89a72, 0x2e3e5c, 0x1f1d22, 0xc9c1b2, 0x5b6b4a, 0x8c5a7a, 0x3c3c40];
 const SHIRT_COLORS = [0xe8e6e0, 0xb8c4d8, 0xcfc8b8, 0x9aa7b8];
@@ -789,10 +790,14 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
   // Lamp: female is the 1s bit of info.y, wearing maize or Michigan blue the 2s, dressed casually (no tailored jacket
   // whatever the hash says) the 4s; pedestrian-system.js sets the flags by where and when each one's out
   const femaleOf = fract(info.y.mul(0.5)).mul(2.0);
-  const wearing = (flag) => hoodie ? fract(info.y.div(flag).floor().mul(0.5)).mul(2.0) : float(0);
-  const maizeHoodie = wearing(STYLE.MAIZE_HOODIE);
-  const campusSneakers = wearing(STYLE.CAMPUS_SNEAKERS);
-  const campusChinos = wearing(STYLE.CAMPUS_CHINOS);
+  const slot = (scale, count) => hoodie ? fract(info.y.div(scale * count)).mul(count).floor() : float(0);
+  const top = slot(STYLE.STORE_TOP, 16);
+  const shoes = slot(STYLE.STORE_SHOES, 8);
+  const pants = slot(STYLE.STORE_PANTS, 8);
+  const storeTop = step(0.5, top);
+  const storeHoodie = storeTop.mul(float(1).sub(step(4.5, top)));
+  const campusSneakers = step(0.5, shoes);
+  const campusChinos = step(0.5, pants);
 
   mat.positionNode = Fn(() => {
     const skin = attribute('skin', 'vec4');
@@ -805,8 +810,8 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
       .add(attribute('hairDelta', 'vec3').mul(hairAmount))
       .toVar();
     const noPack = step(abs(skin.w.sub(PART.PACK)), 0.25)
-      .mul(max(maizeHoodie, step(PACK_SHARE, fract(sin(info.x.add(83.0).mul(12.9898)).mul(43758.5453)))));
-    const hiddenHood = hoodie ? step(abs(skin.w.sub(PART.HOOD)), 0.25).mul(float(1).sub(maizeHoodie)) : float(0);
+      .mul(max(storeTop, step(PACK_SHARE, fract(sin(info.x.add(83.0).mul(12.9898)).mul(43758.5453)))));
+    const hiddenHood = hoodie ? step(abs(skin.w.sub(PART.HOOD)), 0.25).mul(float(1).sub(storeHoodie)) : float(0);
     p.assign(mix(p, vec3(0.0, 1.3, -0.05), max(noPack, hiddenHood)));
     const n = attribute('normal', 'vec3');
     const w = skin.z;
@@ -836,7 +841,7 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
 
   const female = femaleOf;
   const maizeBlue = fract(info.y.mul(0.5).floor().mul(0.5)).mul(2.0);
-  const casual = max(fract(info.y.mul(0.25).floor().mul(0.5)).mul(2.0), maizeHoodie);
+  const casual = max(fract(info.y.mul(0.25).floor().mul(0.5)).mul(2.0), storeTop);
   const lane = (salt) => fract(sin(info.x.add(salt).mul(12.9898)).mul(43758.5453));
   const skinCol = vertexStage(pickColorFromPalette(SKIN_COLORS, lane(17.0))).toVar();
   const hairCol = vertexStage(pickColorFromPalette(HAIR_COLORS, lane(3.0))).toVar();
@@ -845,11 +850,11 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
     mix(pickColorFromPalette(COAT_COLORS, lane(29.0)), pickColorFromPalette(COAT_COLORS_F, lane(29.0)), female),
     mix(color(MAIZE), color(MICHIGAN_BLUE), step(0.36, lane(97.0))),
     maizeBlue
-  ), color(MAIZE), maizeHoodie)).toVar();
+  ), pickColorFromPalette(STORE_TOP_COLORS, top.add(0.5).div(STORE_TOP_COLORS.length)), storeTop)).toVar();
   const shirtCol = vertexStage(pickColorFromPalette(SHIRT_COLORS, lane(71.0))).toVar();
   const legsCol = vertexStage(
     mix(mix(pickColorFromPalette(LEG_COLORS, lane(47.0)), pickColorFromPalette(LEG_COLORS_F, lane(47.0)), female),
-      color(CAMPUS_CHINO_COLOR), campusChinos)
+      pickColorFromPalette(STORE_PANT_COLORS, pants.add(0.5).div(STORE_PANT_COLORS.length)), campusChinos)
   ).toVar();
   const bald = vertexStage(step(lane(41.0), 0.08).mul(float(1.0).sub(female))).toVar();
   // Lamp: a tailored jacket (lapels, shirt V) on about three in ten (the New York original's 58% was a Manhattan
@@ -862,11 +867,11 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
       mix(color(0x201e1c), color(0x4a3524), lane(23.0)),
       mix(color(0x252b32), color(0xc8c3b8), step(0.55, lane(31.0))),
       sneaker
-    ), color(CAMPUS_SNEAKER_COLOR), campusSneakers)
+    ), pickColorFromPalette(STORE_SHOE_COLORS, shoes.add(0.5).div(STORE_SHOE_COLORS.length)), campusSneakers)
   ).toVar();
   const soleCol = vertexStage(mix(color(0x191816), color(0xd5d1c8), sneaker)).toVar();
   // Lamp: backpacks (their straps over the shoulders, front and back)
-  const hasPack = vertexStage(step(lane(83.0), PACK_SHARE).mul(float(1).sub(maizeHoodie))).toVar();
+  const hasPack = vertexStage(step(lane(83.0), PACK_SHARE).mul(float(1).sub(storeTop))).toVar();
   const packCol = vertexStage(pickColorFromPalette(PACK_COLORS, lane(59.0))).toVar();
   const cuffCol = vertexStage(mix(coatCol.mul(0.72), shirtCol, tailored)).toVar();
   const roughnessVal = vertexStage(
@@ -934,7 +939,7 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
   );
   const vPartC = varying(vertexStage(vec4(mix(legsCol, skinCol, step(1.18, posAttr.y)), partId)), 'vPersonPartC');
   const vPack = varying(vertexStage(vec4(packCol, hasPack)), 'vPersonPack');
-  const vHoodie = hoodie ? varying(vertexStage(maizeHoodie), 'vPersonHoodie') : float(0);
+  const vStoreTop = hoodie ? varying(vertexStage(storeTop), 'vPersonStoreTop') : float(0);
   const vLocal = varying(
     vertexStage(vec4(mix(posAttr.x, extraAttr.z, isArm), posAttr.y, posAttr.z, roughnessVal)),
     'vPersonLocal'
@@ -963,7 +968,7 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
         .mul(chestFront)
         .mul(isTailored)
         .mul(float(1.0).sub(shirtV));
-      const zip = smoothstep(0.006, 0.0025, abs(q.x)).mul(chestFront).mul(float(1.0).sub(max(isTailored, vHoodie)));
+      const zip = smoothstep(0.006, 0.0025, abs(q.x)).mul(chestFront).mul(float(1.0).sub(max(isTailored, vStoreTop)));
       const collarBand = smoothstep(1.455, 1.48, q.y).mul(float(1.0).sub(isTailored));
       const neckLine = mix(1.5, 1.49, isTailored);
       const neck = smoothstep(neckLine.sub(0.004), neckLine.add(0.004), q.y);

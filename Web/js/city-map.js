@@ -565,6 +565,18 @@ function drawQuestPin(ctx, x, y, r) {
   ctx.restore();
 }
 
+function drawQuestRadius(ctx, x, y, radius) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 203, 5, 0.15)';
+  ctx.fill();
+  ctx.strokeStyle = '#ffcb05';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
 // Lamp: the cruiser chasing the player (main.js sets `pursuer` from traffic.js): a dot flashing red and blue in a dark ring
 function drawPolice(ctx, x, y, r) {
   const red = Math.floor(performance.now() / 250) % 2 === 0;
@@ -744,6 +756,7 @@ class CityMapSystem {
     this.allBlocks = allBlocks;
     this.questPin = null;
     this.questStarts = [];
+    this.questAreas = [];
     this.onTeleport = onTeleport;
     this.onToggle = onToggle;
 
@@ -1775,8 +1788,12 @@ class CityMapSystem {
     }
 
     if (r === this && this.questPin) {
-      const x = toX(this.questPin.x), y = toY(this.questPin.z);
-      if (Math.abs(x) < w * 0.48 && Math.abs(y) < h * 0.48) drawQuestPin(ctx, x, y, 7);
+      const pins = this.questAreas.length ? this.questAreas : [this.questPin];
+      for (const pin of pins) {
+        const x = toX(pin.x), y = toY(pin.z);
+        if (pin.radius) drawQuestRadius(ctx, x, y, pin.radius * scale);
+        if (Math.abs(x) < w * 0.48 && Math.abs(y) < h * 0.48) drawQuestPin(ctx, x, y, 7);
+      }
     }
 
     // Road work: an orange diamond at each closed block (road-work.js; set by main.js)
@@ -1939,6 +1956,7 @@ class CityMapSystem {
     drawPlayerArrow(ctx, -11, 7.5, 8);
     ctx.restore();
 
+    for (const area of this.questAreas) drawQuestRadius(ctx, toX(area.x), toY(area.z), area.radius * v.s);
     for (const pin of this.questStarts) drawQuestPin(ctx, toX(pin.x), toY(pin.z), 6);
     if (this.questPin) drawQuestPin(ctx, toX(this.questPin.x), toY(this.questPin.z), 9);
 

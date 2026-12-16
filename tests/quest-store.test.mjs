@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { Box3, BoxGeometry, CanvasTexture, Group, Mesh, MeshStandardNodeMaterial, Sprite, SpriteNodeMaterial, Vector3 } from '../Web/three-fork/three.webgpu.js';
 import { QuestPlay, SHIPPED_QUEST_REWARDS } from '../Web/js/quests.js';
-import { catalogForRewards, itemState, selectedStoreItem, transactStoreItem } from '../Web/js/store.js';
+import { catalogForRewards, itemState, matchesStoreCar, selectedStoreItem, selectedStoreOutfit, transactStoreItem } from '../Web/js/store.js';
 
 const main = readFileSync(new URL('../Web/js/main.js', import.meta.url), 'utf8');
 const diag = readFileSync(new URL('../Web/js/diag-m.js', import.meta.url), 'utf8');
+const photo = readFileSync(new URL('../Web/js/quest-photo.js', import.meta.url), 'utf8');
 
 function sourceBlock(source, pattern, label) {
   const match = source.match(pattern);
@@ -20,32 +22,39 @@ const rules = [
   sourceBlock(diag, /^const AT = .+$/m, 'the Block M anchor') + '\nconst DIAG_BLOCK_M = AT;',
   sourceBlock(main, /^  let getInWords = [\s\S]*?^  let playerEconomy = .+$/m, 'Store state'),
   ...[
-    'loadPlayerEconomy', 'getInNow', 'getInOrOut', 'renderEconomy', 'claimQuestReward', 'saveQuestProgress',
-    'actOnStoreItem', 'applyStoreRide'
+    'loadPlayerEconomy', 'questActionHint', 'getInNow', 'getInOrOut', 'renderEconomy', 'claimQuestReward', 'saveQuestProgress',
+    'actOnStoreItem', 'applyStoreRide', 'isPersonalStoreCar', 'takeOutStoreRide', 'openQuestJournal'
   ].map((name) => sourceBlock(main, new RegExp(`^  function ${name}\\([^\\n]*\\n[\\s\\S]*?^  }`, 'm'), name)),
   sourceBlock(main, /^  const questMarker = buildQuestMarker\(\);[\s\S]*?^  \}\);/m, 'quest initialization'),
+  sourceBlock(main, /^  applyStoreRide\('cyclist'\);\n  applyStoreRide\('car'\);$/m, 'restore equipped rides'),
+  sourceBlock(main, /^  document\.getElementById\('fullmap-quests-btn'\)\.addEventListener\('click', openQuestJournal\);$/m, 'Quests button on the full map'),
   sourceBlock(main, /^  storePopover\.addEventListener\('beforetoggle',[\s\S]*?^  \}\);/m, 'Store opening')
 ].join('\n');
 
 const movement = sourceBlock(main, /^    const outsideQuestEntrance = quest\.beforeMovement[^\n]*\n[\s\S]*?^    quest\.afterMovement\(outsideQuestEntrance\);/m, 'quest movement hooks');
 
 const blockM = { x: 839.5, y: 10, z: 300.5 };
-const outside = { x: 808, y: 10, z: 226 };
+const outside = { x: 808, y: 10, z: 235 };
 const inside = { x: 808, y: 10, z: 224 };
 const questId = 'diag-to-kinesiology';
 const hoodieId = 'maize-hoodie';
 
-function makeGame(storage = new Map()) {
+function makeGame(storage = new Map(), startingCar = { kind: 'sports', hex: 0xffcb05 }) {
   const person = { position: { ...blockM }, grounded: true, speed: 1 };
+  const cyclist = { position: { ...blockM }, speed: 3 };
   const notices = [];
-  const mapSystem = { isFullMapOpen: false };
-  const questMarker = { position: { set() {} } };
+  let journalOpened = 0;
+  let openMapJournal;
+  const mapSystem = { isFullMapOpen: false, toggleFullMap(open) { this.isFullMapOpen = open; } };
+  const questMarker = { position: { set() {} }, material: { map: {} } };
   const elQuestObjective = {};
   const elCoinBalance = {};
   const elStoreBalance = {};
+  const elStoreRides = {};
   const elStoreFeedback = {};
   const cards = new Map();
-  const rideChanges = [];
+  const starts = [];
+  const parked = [];
   const golf = { active: false, quit() { this.active = false; } };
   let onStoreToggle;
   let equipped;
@@ -53,37 +62,55 @@ function makeGame(storage = new Map()) {
   let writes = 0;
   const controllerManager = {
     activeMode: 'person',
-    entities: { person, car: {} },
+    entities: { person, cyclist, car: { speed: 0 } },
     enterOrExit(_parkedCars, _traffic, preview) { return preview ? { mode: 'car' } : null; },
     getGroundHeight() { return 10; },
     resetInput() {},
-    carLook: { kind: 'sports', hex: 0xffcb05 },
-    setStoreOutfit(value) { equipped = value.hoodie; },
-    setCampusBikePaint(hex) { rideChanges.push(hex); },
-    restyleCar(look) { this.carLook = look; rideChanges.push(look); }
+    carLook: startingCar,
+    setStoreOutfit({ top }) { equipped = top === 1; },
+    setStoreBike(item) { cyclist.color = item?.color ?? 0x0078e8; cyclist.label = item?.name ?? 'Cyclist'; },
+    restyleCar(look) { this.carLook = look; this.entities.car.label = look.kind; }
   };
   const context = {
-    QuestPlay, SHIPPED_QUEST_REWARDS, catalogForRewards, itemState, selectedStoreItem, transactStoreItem,
+    QuestPlay, SHIPPED_QUEST_REWARDS, catalogForRewards, itemState, matchesStoreCar, selectedStoreItem, selectedStoreOutfit, transactStoreItem,
     controllerManager, golf, mapSystem, elQuestObjective, elCoinBalance,
-    buildQuestMarker: () => questMarker, scene: { add() {} },
+    buildQuestMarker: () => questMarker, createArbPhotoTexture: () => ({}), scene: { add() {} },
     showQuestJournal() {},
-    elStoreBalance, elStoreFeedback, rideChanges,
+    questPopover: { showPopover() { journalOpened++; } },
+    questList: { querySelector: () => ({ focus() {} }) },
+    document: { getElementById(id) {
+      assert.equal(id, 'fullmap-quests-btn');
+      return { addEventListener(event, listener) {
+        assert.equal(event, 'click');
+        openMapJournal = listener;
+      } };
+    } },
+    input: () => ({ kind: 'keyboard' }),
+    elStoreBalance, elStoreRides, elStoreFeedback,
+    OWN_CAR: { kind: 'sports', hex: 0xffcb05 },
     isOwnLook: (look) => look.kind === 'sports' && look.hex === 0xffcb05,
     buildStoreCard(item) {
       const card = { action: { setAttribute() {} }, price: {}, shortfall: {} };
+      if (item.mode) card.takeOut = {};
       cards.set(item.id, card);
       return card;
     },
     showStoreCategory() {},
     cameraSystem: { initialized: false },
-    fishing: { active: false }, parkedCars: {},
+    fishing: { active: false }, parkedCars: { take(_car, look) { parked.push(look); } },
+    leaveCurrentCar: () => controllerManager.carLook,
     trafficSystem: { driveBus() {}, boardBus() {} },
     touchControls: { setGetOutWords() {}, setEnabled() {} },
-    closeStoreButton: { focus() {} },
-    storePopover: { addEventListener(event, handler) {
-      assert.equal(event, 'beforetoggle');
-      onStoreToggle = handler;
-    } },
+    storePopover: {
+      hidePopover() {},
+      addEventListener(event, handler) {
+        assert.equal(event, 'beforetoggle');
+        onStoreToggle = handler;
+      }
+    },
+    selectMode(mode) { controllerManager.activeMode = mode; },
+    goToStart(mode) { starts.push(mode); },
+    setDialName() {},
     teeToPlay: () => -1, spotToFish: () => -1,
     renderControlHints() {},
     groundHeight: () => 10, LIFT: { lawn: 0.1 },
@@ -104,6 +131,7 @@ function makeGame(storage = new Map()) {
       track: (id, replay) => quest.track(id, replay),
       actOnStoreItem,
       applyStoreRide,
+      takeOut(id) { takeOutStoreRide(storeCatalog.find((item) => item.id === id)); },
       hint: getInNow,
       status: () => quest.status,
       move(dt, elapsed) { ${movement} }
@@ -111,9 +139,9 @@ function makeGame(storage = new Map()) {
   `, context, { filename: 'quest-store-game-hooks.js' });
 
   return {
-    ...hooks, storage, person, notices, mapSystem, questMarker, elQuestObjective,
+    ...hooks, storage, person, cyclist, notices, mapSystem, questMarker, elQuestObjective, starts, parked, cards,
     golf, hoodieActionButton: cards.get(hoodieId).action, elHoodiePrice: cards.get(hoodieId).price,
-    hoodieShortfall: cards.get(hoodieId).shortfall, elStoreFeedback, rideChanges, controllerManager,
+    hoodieShortfall: cards.get(hoodieId).shortfall, elStoreFeedback, elStoreRides, controllerManager,
     setMode(mode) { controllerManager.activeMode = mode; },
     place(position) { Object.assign(person.position, position); },
     walkTo(position) {
@@ -121,22 +149,28 @@ function makeGame(storage = new Map()) {
       controllerManager.update = () => Object.assign(person.position, position);
       hooks.move(1 / 60, 1);
     },
+    rideTo(position) {
+      controllerManager.update = () => Object.assign(cyclist.position, position);
+      hooks.move(1 / 60, 1);
+    },
     finishWalk() {
       this.place(outside);
       this.walkTo(inside);
     },
     openStore() { onStoreToggle({ newState: 'open' }); },
+    openQuestsFromMap() { openMapJournal(); },
     actInStore(id = hoodieId) { hooks.actOnStoreItem(id); },
     failSaves(value) { rejectSave = value; },
     get balance() { return elCoinBalance.textContent; },
     get storeBalance() { return elStoreBalance.textContent; },
     get equipped() { return equipped; },
     get writes() { return writes; },
+    get journalOpened() { return journalOpened; },
     get saved() { return context.load('playerEconomy'); }
   };
 }
 
-test('the Block M offers the quest within 10 m and acceptance moves the objective', () => {
+test('the Block M opens the journal within 10 m and selection moves the objective', () => {
   const game = makeGame();
   assert.equal(game.mapSystem.questPin.name, 'The Diag · Block M');
   assert.equal(game.elQuestObjective.hidden, true);
@@ -145,12 +179,15 @@ test('the Block M offers the quest within 10 m and acceptance moves the objectiv
   game.interact();
   assert.equal(game.status(), 'available');
   game.place({ x: blockM.x + 10 });
-  assert.equal(game.hint(), 'Start Quest');
+  assert.equal(game.hint(), 'View Quests');
   game.interact();
+  assert.equal(game.journalOpened, 1);
+  assert.equal(game.status(), 'available');
+  game.track(questId);
   assert.equal(game.status(), 'active');
   assert.equal(game.mapSystem.questPin.name, 'School of Kinesiology · Main Entrance');
   assert.equal(game.elQuestObjective.hidden, false);
-  assert.equal(game.hint(), 'Get in');
+  assert.equal(game.hint(), 'View Quests');
 });
 
 test('vehicle mode, an active golf round, and an open map take priority over quest acceptance', () => {
@@ -169,6 +206,55 @@ test('vehicle mode, an active golf round, and an open map take priority over que
   assert.equal(game.status(), 'available');
 });
 
+test('the full-map Quests button opens the same journal from anywhere', () => {
+  const game = makeGame();
+  game.place({ x: 1100, z: 500 });
+  game.mapSystem.isFullMapOpen = true;
+  game.openQuestsFromMap();
+  assert.equal(game.journalOpened, 1);
+  assert.equal(game.mapSystem.isFullMapOpen, false);
+  assert.equal(game.status(), 'available');
+  assert.deepEqual(game.person.position, { x: 1100, y: 10, z: 500 });
+});
+
+test('the pickup prop lifts the books above ground and makes the stack visible at walking scale', () => {
+  const source = sourceBlock(main, /^  const bookStack = new THREE.Group\(\);[\s\S]*?^  scene.add\(bookStack\);/m, 'book pickup stand');
+  const scene = new Group();
+  runInNewContext(source, { THREE: { BoxGeometry, Group, Mesh, MeshStandardNodeMaterial }, scene });
+  const [stand, ...books] = scene.children[0].children;
+  assert.equal(books.length, 3);
+  const standTop = new Box3().setFromObject(stand).max.y;
+  const lowestBook = new Box3().setFromObject(books[0]);
+  assert.ok(standTop >= 0.8);
+  assert.ok(lowestBook.min.y >= standTop - 0.001);
+  assert.ok(lowestBook.getSize(new Vector3()).x >= 0.6);
+});
+
+test('the Arb photo replaces the diamond on the existing world marker and restores it afterward', () => {
+  const source = [
+    sourceBlock(photo, /function createArbPhotoTexture\(\) \{[\s\S]*?^}/m, 'Arb photo image'),
+    sourceBlock(photo, /function setQuestMarkerImage\([^\n]*\n[\s\S]*?^}/m, 'world marker image swap')
+  ].join('\n');
+  const methods = ['fillRect', 'beginPath', 'moveTo', 'quadraticCurveTo', 'lineTo', 'fill', 'fillText'];
+  const ctx = Object.fromEntries(methods.map((name) => [name, () => {}]));
+  const { createArbPhotoTexture, setQuestMarkerImage } = runInNewContext(`${source}\n({ createArbPhotoTexture, setQuestMarkerImage });`, {
+    THREE: { CanvasTexture },
+    document: { createElement: () => ({ getContext: () => ctx }) }
+  });
+  const diamond = new CanvasTexture({});
+  const print = createArbPhotoTexture();
+  const marker = new Sprite(new SpriteNodeMaterial({ map: diamond }));
+  marker.position.set(1952.6, 14.2, 372.5);
+  setQuestMarkerImage(marker, diamond, print, true);
+  assert.equal(marker.material.map, print);
+  assert.ok(marker.material.map.isCanvasTexture);
+  assert.deepEqual(marker.position.toArray(), [1952.6, 14.2, 372.5]);
+  assert.deepEqual(marker.scale.toArray(), [2.4, 2, 1]);
+  setQuestMarkerImage(marker, diamond, print, false);
+  assert.equal(marker.material.map, diamond);
+  assert.deepEqual(marker.scale.toArray(), [2.4, 2.4, 1]);
+});
+
 test('visiting Kinesiology before accepting leaves the reward unclaimed', () => {
   const game = makeGame();
   game.finishWalk();
@@ -179,7 +265,7 @@ test('visiting Kinesiology before accepting leaves the reward unclaimed', () => 
 
 test('driving or teleporting in never completes the quest; walking back in does', () => {
   const game = makeGame();
-  game.interact();
+  game.track(questId);
   game.setMode('car');
   game.finishWalk();
   assert.equal(game.status(), 'active');
@@ -199,14 +285,14 @@ test('driving or teleporting in never completes the quest; walking back in does'
 
 test('the first completion awards 100 coins and replay after reload cannot award more', () => {
   const game = makeGame();
-  game.interact();
+  game.track(questId);
   game.finishWalk();
   assert.equal(game.balance, '100 coins');
   assert.deepEqual(game.saved.claimedQuestIds, [questId]);
   assert.match(game.notices.at(-1), /Quest Complete.*\+100 coins/);
   const reloaded = makeGame(game.storage);
   assert.equal(reloaded.balance, '100 coins');
-  reloaded.interact();
+  reloaded.track(questId);
   reloaded.finishWalk();
   assert.equal(reloaded.status(), 'complete');
   assert.equal(reloaded.balance, '100 coins');
@@ -216,7 +302,7 @@ test('the first completion awards 100 coins and replay after reload cannot award
 
 test('a failed reward save preserves the quest and allows a retry', () => {
   const game = makeGame();
-  game.interact();
+  game.track(questId);
   game.failSaves(true);
   game.finishWalk();
   assert.equal(game.status(), 'active');
@@ -243,10 +329,10 @@ test('the Store refreshes the saved wallet and disables an unaffordable Buy', ()
 
 test('buying the hoodie deducts 80 coins once, and equipping it survives reload', () => {
   const game = makeGame();
-  game.interact();
+  game.track(questId);
   game.finishWalk();
   game.openStore();
-  assert.equal(game.elHoodiePrice.textContent, 'Pullover · 80 coins');
+  assert.equal(game.elHoodiePrice.textContent, 'Classic pullover · 80 coins');
   game.actInStore();
   assert.equal(game.balance, '20 coins');
   assert.equal(game.storeBalance, '20 coins');
@@ -260,19 +346,24 @@ test('buying the hoodie deducts 80 coins once, and equipping it survives reload'
   reloaded.actInStore();
   assert.equal(reloaded.saved.selectedMerchId, hoodieId);
   assert.equal(reloaded.balance, '20 coins');
-  reloaded.actInStore();
   assert.equal(reloaded.writes, 1);
 
   const equipped = makeGame(game.storage);
   assert.equal(equipped.equipped, true);
-  assert.equal(equipped.hoodieActionButton.textContent, 'Equipped');
-  assert.equal(equipped.hoodieActionButton.disabled, true);
+  assert.equal(equipped.hoodieActionButton.textContent, 'Unequip');
+  assert.equal(equipped.hoodieActionButton.disabled, false);
   assert.equal(equipped.balance, '20 coins');
-  equipped.interact();
+  equipped.track(questId);
   equipped.finishWalk();
   assert.equal(equipped.saved.coins, 20);
   assert.equal(equipped.saved.selectedMerchId, hoodieId);
   assert.deepEqual(equipped.saved.ownedItemIds, [hoodieId]);
+  equipped.actInStore();
+  const unequipped = makeGame(game.storage);
+  assert.equal(unequipped.equipped, false);
+  assert.equal(unequipped.hoodieActionButton.textContent, 'Equip');
+  assert.equal(unequipped.saved.coins, 20);
+  assert.deepEqual(unequipped.saved.ownedItemIds, [hoodieId]);
 });
 
 test('failed purchase and equip writes leave the last saved balance and outfit intact', () => {
@@ -300,7 +391,7 @@ test('Books saves pickup, pays 125 once at handoff, and preserves the existing w
   })]]);
   const game = makeGame(storage);
   game.track('books-for-class');
-  game.place({ x: 646.8, z: -148 });
+  game.place({ x: 646.8, z: -150 });
   game.walkTo({ z: -143.9 });
   game.interact();
   assert.equal(game.saved.questProgress.booksStage, 'delivery');
@@ -308,10 +399,10 @@ test('Books saves pickup, pays 125 once at handoff, and preserves the existing w
   const reloaded = makeGame(storage);
   assert.equal(reloaded.mapSystem.questPin.name, 'Mason Hall · Room 1437');
   assert.equal(reloaded.equipped, true);
-  reloaded.place({ x: 770, z: 335 });
-  reloaded.walkTo({ z: 330.8 });
+  reloaded.place({ x: 793, z: 330.8 });
   reloaded.failSaves(true);
-  reloaded.interact();
+  reloaded.walkTo({ x: 770 });
+  assert.equal(reloaded.hint(), 'Hand in books');
   assert.equal(reloaded.saved.questProgress.booksStage, 'delivery');
   assert.equal(reloaded.balance, '20 coins');
   reloaded.failSaves(false);
@@ -323,16 +414,21 @@ test('Books saves pickup, pays 125 once at handoff, and preserves the existing w
   assert.equal(reloaded.saved.selectedMerchId, hoodieId);
 });
 
-test('Arb releases a 400-coin first-clear economy and replay preserves the wallet', () => {
+test('biking to the Arb and picking up the photo pays once and preserves the wallet on replay', () => {
   const storage = new Map([['playerEconomy', JSON.stringify({
     coins: 225, claimedQuestIds: [questId, 'books-for-class'],
     questProgress: { trackedId: 'books-for-class', booksStage: 'complete' }
   })]]);
   const finishArb = (game) => {
-    game.place({ x: 1948.2, z: 429 });
-    game.walkTo({ z: 420.1 });
+    game.setMode('cyclist');
+    game.rideTo({ x: 1948.2, z: 475 });
+    game.rideTo({ z: 450 });
+    assert.equal(game.saved.questProgress.arbStage, 'photo');
+    game.setMode('person');
     game.place({ x: 1952.6, z: 381 });
     game.walkTo({ z: 372.5 });
+    assert.equal(game.hint(), 'Pick up photo');
+    game.interact();
   };
   const game = makeGame(storage);
   game.track('walk-into-the-arb');
@@ -347,26 +443,56 @@ test('Arb releases a 400-coin first-clear economy and replay preserves the walle
   assert.equal(replay.saved.claimedQuestIds.filter((id) => id === 'walk-into-the-arb').length, 1);
 });
 
-test('Store ride selection persists and is applied at the ride entry point without replacing a borrowed car', () => {
+test('equipping a bike updates the current ride and the Store restores it after reload', () => {
   const storage = new Map([['playerEconomy', JSON.stringify({ coins: 400, ownedItemIds: ['campus-bike'] })]]);
   const game = makeGame(storage);
-  game.actInStore('compact-hatchback');
-  game.actInStore('compact-hatchback');
+  game.takeOut('campus-bike');
+  assert.deepEqual(game.starts, []);
+  game.setMode('cyclist');
   game.actInStore('campus-bike');
-  assert.equal(game.balance, '80 coins');
-  assert.equal(game.rideChanges.length, 0);
-  assert.equal(game.saved.selectedCarId, 'compact-hatchback');
   assert.equal(game.saved.selectedBikeId, 'campus-bike');
+  assert.equal(game.cyclist.color, 0x237867);
 
   const reloaded = makeGame(storage);
-  reloaded.applyStoreRide('cyclist');
-  assert.equal(reloaded.rideChanges[0], 0x237867);
-  reloaded.controllerManager.carLook = { kind: 'sedan', hex: 0x333333 };
-  reloaded.applyStoreRide('car');
-  assert.equal(reloaded.rideChanges.length, 1);
-  reloaded.controllerManager.carLook = { kind: 'sports', hex: 0xffcb05 };
-  reloaded.applyStoreRide('car');
-  assert.equal(reloaded.controllerManager.carLook.kind, 'coupe');
-  assert.equal(reloaded.controllerManager.carLook.hex, 0x3567ac);
-  assert.equal(reloaded.balance, '80 coins');
+  assert.match(reloaded.elStoreRides.textContent, /Campus Bike/);
+  assert.equal(reloaded.cards.get('campus-bike').takeOut.hidden, false);
+  assert.equal(reloaded.cyclist.label, 'Campus Bike');
+  reloaded.takeOut('campus-bike');
+  assert.deepEqual(reloaded.starts, ['cyclist']);
+  assert.equal(reloaded.controllerManager.activeMode, 'cyclist');
+  reloaded.actInStore('campus-bike');
+  assert.equal(reloaded.cyclist.color, 0x0078e8);
+  assert.equal(reloaded.cards.get('campus-bike').takeOut.hidden, true);
+  assert.deepEqual(reloaded.saved.ownedItemIds, ['campus-bike']);
+  assert.equal(reloaded.balance, '400 coins');
+});
+
+test('the equipped car survives reload, waits for a stop, and can be taken out after borrowing another car', () => {
+  const storage = new Map([['playerEconomy', JSON.stringify({ coins: 400 })]]);
+  const game = makeGame(storage);
+  const { entities } = game.controllerManager;
+  game.setMode('car');
+  entities.car.speed = 5;
+  game.actInStore('campus-wagon');
+  game.actInStore('campus-wagon');
+  assert.equal(game.controllerManager.carLook.kind, 'sports');
+  entities.car.speed = 0;
+  game.walkTo({});
+  assert.equal(game.controllerManager.carLook.kind, 'wagon');
+  assert.equal(game.saved.selectedCarId, 'campus-wagon');
+  assert.equal(game.balance, '185 coins');
+  const reloaded = makeGame(storage);
+  assert.equal(reloaded.controllerManager.carLook.kind, 'wagon');
+  assert.equal(reloaded.controllerManager.entities.car.label, 'Campus Wagon');
+  const borrowed = { kind: 'sedan', hex: 0x333333 };
+  const fromBorrowed = makeGame(storage, borrowed);
+  assert.deepEqual(fromBorrowed.controllerManager.carLook, borrowed);
+  fromBorrowed.takeOut('campus-wagon');
+  assert.deepEqual(fromBorrowed.parked, [borrowed]);
+  assert.deepEqual(fromBorrowed.starts, ['car']);
+  assert.equal(fromBorrowed.controllerManager.carLook.kind, 'wagon');
+  fromBorrowed.actInStore('campus-wagon');
+  assert.equal(fromBorrowed.controllerManager.carLook.kind, 'sports');
+  assert.equal(makeGame(storage).saved.selectedCarId, null);
+  assert.equal(fromBorrowed.balance, '185 coins');
 });

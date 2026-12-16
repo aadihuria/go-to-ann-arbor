@@ -9,13 +9,17 @@ const items = () => catalogForRewards(SHIPPED_QUEST_REWARDS);
 const item = (id) => items().find((entry) => entry.id === id);
 
 test('catalog prices fit shipped rewards, and the hatchback stays hidden until reachable after the hoodie', () => {
-  assert.deepEqual(catalogForRewards([100]).map(({ id }) => id), ['maize-hoodie', 'campus-sneakers']);
   assert.equal(catalogForRewards([100, 125]).some(({ id }) => id === 'compact-hatchback'), false);
   assert.deepEqual(SHIPPED_QUEST_REWARDS, [100, 125, 175]);
-  assert.deepEqual(items().map(({ id, price }) => [id, price]), [
-    ['maize-hoodie', 80], ['campus-sneakers', 95], ['campus-chinos', 110],
-    ['campus-bike', 140], ['compact-hatchback', 320]
-  ]);
+  assert.equal(item('maize-hoodie').price, 80);
+  assert.equal(item('compact-hatchback').price, 320);
+  assert.ok(catalogForRewards([100]).every(({ price }) => price <= 100));
+  for (const category of ['Hoodies', 'Shirts', 'Shoes', 'Pants', 'Bikes', 'Cars']) {
+    const products = items().filter((entry) => entry.category === category);
+    assert.ok(products.length >= 4, `${category} needs at least four options`);
+    assert.ok(new Set(products.map((entry) => entry.price)).size > 1);
+  }
+  assert.ok(items().filter((entry) => entry.mode === 'car').every(({ price }) => price + 80 <= 400));
 });
 
 test('each item has a local product image and description', async () => {
@@ -38,7 +42,11 @@ test('purchases and equipping are separate, with independent apparel slots and l
     assert.equal(equip.action, 'equip');
     assert.equal(equip.state.coins, purchase.state.coins);
     assert.equal(equip.state[slot], id);
-    assert.equal(transactStoreItem(equip.state, item(id)), null);
+    const unequip = transactStoreItem(equip.state, item(id));
+    assert.equal(unequip.action, 'unequip');
+    assert.equal(unequip.state[slot], null);
+    assert.equal(unequip.state.coins, equip.state.coins);
+    assert.ok(unequip.state.ownedItemIds.includes(id));
     state = equip.state;
   }
   assert.equal(state.selectedMerchId, 'maize-hoodie');
@@ -60,5 +68,25 @@ test('owned rides can be selected independently without another charge', () => {
   assert.equal(selectedCar.state.selectedBikeId, bike.id);
   assert.equal(selectedCar.state.selectedCarId, car.id);
   assert.equal(itemState({ ...wallet(0), selectedCarId: car.id }, car).selected, false);
-  assert.equal(transactStoreItem(selectedCar.state, car), null);
+  const unequip = transactStoreItem(JSON.parse(JSON.stringify(selectedCar.state)), car);
+  assert.equal(unequip.action, 'unequip');
+  assert.equal(unequip.state.selectedCarId, null);
+  assert.equal(unequip.state.selectedBikeId, bike.id);
+  assert.deepEqual(unequip.state.ownedItemIds, [bike.id, car.id]);
+  const bikeUnequip = transactStoreItem(unequip.state, bike);
+  assert.equal(bikeUnequip.state.selectedBikeId, null);
+  assert.deepEqual(bikeUnequip.state.ownedItemIds, [bike.id, car.id]);
+});
+
+test('a shirt replaces the hoodie in the top slot and can be removed without affecting other slots', () => {
+  const shirt = items().find(({ category }) => category === 'Shirts');
+  assert.ok(shirt);
+  const state = { ...wallet(0), ownedItemIds: ['maize-hoodie', shirt.id, 'campus-chinos'],
+    selectedMerchId: 'maize-hoodie', selectedPantsId: 'campus-chinos' };
+  const changed = transactStoreItem(state, shirt).state;
+  assert.equal(changed.selectedMerchId, shirt.id);
+  assert.equal(itemState(changed, item('maize-hoodie')).selected, false);
+  const removed = transactStoreItem(changed, shirt).state;
+  assert.equal(removed.selectedMerchId, null);
+  assert.equal(removed.selectedPantsId, 'campus-chinos');
 });

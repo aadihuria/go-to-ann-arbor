@@ -19,7 +19,8 @@ import { buildOutskirts, paintTown } from './outskirts.js';
 import { buildLandmarks } from './landmarks.js';
 import { DIAG_BLOCK_M, buildQuestMarker } from './diag-m.js';
 import { QuestPlay, SHIPPED_QUEST_REWARDS } from './quests.js';
-import { catalogForRewards, itemState, selectedStoreItem, transactStoreItem } from './store.js';
+import { createArbPhotoTexture, setQuestMarkerImage } from './quest-photo.js';
+import { catalogForRewards, itemState, matchesStoreCar, selectedStoreItem, selectedStoreOutfit, transactStoreItem } from './store.js';
 import { buildRailways } from './railways.js';
 import { pumpSpots, canopyFootprints, insideCanopy } from './gas-stations.js';
 import { buildParkedCars } from './parked-cars.js';
@@ -36,7 +37,7 @@ import { buildMidblockBeacons } from './midblock-crossings.js';
 import { buildShopSigns } from './shop-signs.js';
 import { setShopTypes } from './shop-types.js';
 import { createShopInteriors } from './shop-interiors.js';
-import { ThirdPersonControllerManager, TRAIN_STEP_DOWN } from './controllers.js';
+import { OWN_CAR, ThirdPersonControllerManager, TRAIN_STEP_DOWN } from './controllers.js';
 import { TUMBLE_DV as TUMBLE_DV_OF_CAR, OTHER_TUMBLE_DV, tumbleBody, tumbleHooks } from './car-tumble.js';
 import { createFlyingTrees, TREE_OFF_DV } from './holidays.js';
 import { TouchControls } from './touch-controls.js';
@@ -1588,9 +1589,9 @@ async function initApp() {
   const questPopover = document.getElementById('quest-popover');
   const questList = document.getElementById('quest-list');
   const elStoreBalance = document.getElementById('store-balance');
+  const elStoreRides = document.getElementById('store-rides');
   const storeItems = document.getElementById('store-items');
   const storeCategories = document.querySelectorAll('[data-store-category]');
-  const closeStoreButton = document.getElementById('btn-close-store');
   const elStoreFeedback = document.getElementById('store-feedback');
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
     onCycleMode: (step) => {
@@ -1684,9 +1685,9 @@ async function initApp() {
   let jumpOut = false;
   // On foot, what F would do now (what's in reach, looked for each quarter second below): '' with nothing near hides it
   let getInWords = '';
-  const startQuestWords = 'Start Quest';
   const storeCatalog = catalogForRewards(SHIPPED_QUEST_REWARDS);
   const economySaveKey = 'playerEconomy';
+  let pendingStoreCar = false;
   let playerEconomy = loadPlayerEconomy();
   function loadPlayerEconomy() {
     const saved = load(economySaveKey);
@@ -1715,6 +1716,10 @@ async function initApp() {
     const c = controllerManager.enterOrExit(parkedCars, trafficSystem, true);
     return c && !c.sit ? -1 : spot;
   }
+  function questActionHint() {
+    return quest.canOpenJournal() ? 'View Quests' : quest.interactionHint();
+  }
+
   function getInNow() {
     const cm = controllerManager, p = cm.entities.person;
     if (cm.activeMode !== 'person' || p.fallen || p.chute) return '';
@@ -1722,7 +1727,7 @@ async function initApp() {
     if (golf.active) return 'Stop golfing';
     if (fishing.active) return 'Stop fishing';
     if (p.swing) return 'Jump off';
-    const questAction = quest.interactionHint();
+    const questAction = questActionHint();
     if (questAction) return questAction;
     if (!p.sitting && teeToPlay(p) >= 0) return 'Play golf';
     if (!p.sitting && spotToFish(p) >= 0) return 'Fish';
@@ -1802,7 +1807,7 @@ async function initApp() {
     if (mode === 'person' && fishing.active) mode = 'fishing';
     if (mode === 'person' && controllerManager.entities.person.swing) mode = 'swing';
     const pad = on.kind === 'controller';
-    const questHint = mode === 'person' && getInWords !== '' && getInWords === quest.interactionHint();
+    const questHint = mode === 'person' && getInWords !== '' && getInWords === questActionHint();
     const items = (controlHints[mode] || []).filter((hint) => (pad ? hint.pad : hint.keys) && !(hint.getIn && !getInWords) && !(hint.siren && !sirenCan()) && !(hint.boat && !towWords)).map((hint) => {
       const item = document.createElement('span');
       item.className = 'hint';
@@ -1937,7 +1942,7 @@ async function initApp() {
     p.riding = null;
     cm.setMode('person');
     if (GROUND_KINDS.has(cm.entities.car.machine)) { const c = cm.entities.car; airportPart.made.leaveGround(c.position.x, c.position.z, c.heading, cartYaws(c)); }
-    if (!isOwnLook(cm.carLook)) cm.restyleCar({ kind: 'sports', hex: 0xffcb05, style: 0 });
+    if (!isPersonalStoreCar(cm.carLook)) cm.restyleCar(OWN_CAR);
     applyStoreRide('car');
     applyStoreRide('cyclist');
     // (and a train they drove or left standing back on its timetable: railways.js)
@@ -2188,6 +2193,29 @@ async function initApp() {
     if (changed) renderControlHints(cm.activeMode);
   }
 
+  function leaveCurrentCar() {
+    const cm = controllerManager;
+    const car = cm.entities.car;
+    // (a car on the tow truck's lift set down where it is first)
+    if (car.lifted) { const down = lowerCar(car, cm); if (down?.collider) addColliders([down.collider]); }
+    // the car the player had is left parked where it is (a machine from the road work, back on the ground there)
+    let drop = { ...cm.carLook, x: car.position.x, z: car.position.z, yaw: car.heading,
+      y: Math.max(0, car.position.y - cm.getGroundHeight(car.position.x, car.position.z, 'car', -Infinity)) };
+    // (a train they had stands on its line where they left it: railways.js)
+    if (car.train) { cm.leaveTrain(); drop = null; }
+    else if (GROUND_KINDS.has(car.machine)) { airportPart.made.leaveGround(drop.x, drop.z, drop.yaw, cartYaws(car)); drop = null; }
+    else if (car.special) { addColliders(specials.leave(cm.carLook, drop.x, drop.z, drop.yaw)); dropColliderCells(); drop = null; }
+    else if (car.machine) { roadWork.leave(drop.x, drop.z, drop.yaw); dropColliderCells(); drop = null; }
+    // a semi left parked whole, trailer and all; a pickup left parked with its trailer behind it (trailers.js)
+    else if (car.rig === 'semi') { addColliders(truckRigs.leave(cm.carLook, drop.x, drop.z, drop.yaw, car.trailer?.yaw ?? drop.yaw)); dropColliderCells(); drop = null; }
+    else if (car.trailer) {
+      addColliders(truckRigs.leaveTrailer(cm.carLook, drop.x, drop.z, drop.yaw, car.trailer.yaw ?? drop.yaw));
+      dropColliderCells();
+      delete drop.trailer; delete drop.thex;
+    }
+    return drop;
+  }
+
   function getInOrOut() {
     if (mapSystem.isFullMapOpen) return;
     const cm = controllerManager;
@@ -2198,12 +2226,14 @@ async function initApp() {
     // golf: from a tee, a round; while playing, stopped
     if (was === 'person' && golf.active) { golf.quit(); return; }
     if (was === 'person' && fishing.active) { fishing.quit(); return; }
-    const questAction = quest.interactionHint();
+    if (quest.canOpenJournal()) {
+      openQuestJournal();
+      return;
+    }
     if (quest.interact()) {
       getInWords = getInNow();
       renderControlHints(was);
       touchControls.setGetOutWords(getInWords || 'Get in');
-      if (questAction === startQuestWords) showNotice('Quest started');
       return;
     }
     if (was === 'person' && !p.sitting && !p.swing && !p.fallen && !p.chute && !p.onBus) {
@@ -2251,23 +2281,7 @@ async function initApp() {
     const car = cm.entities.car;
     let drop = null;
     if (choice.parked || choice.moving || choice.machine || choice.rack || choice.ground || choice.semi || choice.special || choice.bus || choice.train) {
-      // (a car on the tow truck's lift set down where it is first)
-      if (car.lifted) { const down = lowerCar(car, cm); if (down?.collider) addColliders([down.collider]); }
-      // the car the player had is left parked where it is (a machine from the road work, back on the ground there)
-      drop = { ...cm.carLook, x: car.position.x, z: car.position.z, yaw: car.heading,
-        y: Math.max(0, car.position.y - cm.getGroundHeight(car.position.x, car.position.z, 'car', -Infinity)) };
-      // (a train they had stands on its line where they left it: railways.js)
-      if (car.train) { cm.leaveTrain(); drop = null; }
-      else if (GROUND_KINDS.has(car.machine)) { airportPart.made.leaveGround(drop.x, drop.z, drop.yaw, cartYaws(car)); drop = null; }
-      else if (car.special) { addColliders(specials.leave(cm.carLook, drop.x, drop.z, drop.yaw)); dropColliderCells(); drop = null; }
-      else if (car.machine) { roadWork.leave(drop.x, drop.z, drop.yaw); dropColliderCells(); drop = null; }
-      // a semi left parked whole, trailer and all; a pickup left parked with its trailer behind it (trailers.js)
-      else if (car.rig === 'semi') { addColliders(truckRigs.leave(cm.carLook, drop.x, drop.z, drop.yaw, car.trailer?.yaw ?? drop.yaw)); dropColliderCells(); drop = null; }
-      else if (car.trailer) {
-        addColliders(truckRigs.leaveTrailer(cm.carLook, drop.x, drop.z, drop.yaw, car.trailer.yaw ?? drop.yaw));
-        dropColliderCells();
-        delete drop.trailer; delete drop.thex;
-      }
+      drop = leaveCurrentCar();
       if (choice.semi) {
         // a semi off a loading dock (trailers.js); the car the player had is left parked
         if (drop) { const done = parkedCars.take(null, drop); if (done?.collider) addColliders([done.collider]); }
@@ -2983,17 +2997,35 @@ async function initApp() {
     onTeleport: (x, z) => toFishingSpot(x, z) || teleportTo(x, z)
   });
   const bookStack = new THREE.Group();
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.84, 0.54), new THREE.MeshStandardNodeMaterial({ color: 0x00274c }));
+  stand.position.y = 0.42;
+  bookStack.add(stand);
   for (const [i, color] of [0x00274c, 0xbb4937, 0xffcb05].entries()) {
-    const book = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.047, 0.23), new THREE.MeshStandardNodeMaterial({ color }));
-    book.position.y = 0.024 + i * 0.049;
+    const book = new THREE.Group();
+    const cover = new THREE.MeshStandardNodeMaterial({ color });
+    const pages = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.07, 0.44), new THREE.MeshStandardNodeMaterial({ color: 0xfff3ce }));
+    book.add(pages);
+    for (const y of [-0.045, 0.045]) {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.02, 0.48), cover);
+      board.position.y = y;
+      book.add(board);
+    }
+    book.position.y = 0.895 + i * 0.112;
     book.rotation.y = i * 0.19;
     bookStack.add(book);
   }
   scene.add(bookStack);
+  const questHubMarker = buildQuestMarker();
+  questHubMarker.position.set(DIAG_BLOCK_M.x, groundHeight(DIAG_BLOCK_M.x, DIAG_BLOCK_M.z) + LIFT.lawn + 4.2, DIAG_BLOCK_M.z);
+  scene.add(questHubMarker);
+  const arbApproachMarker = buildQuestMarker();
+  scene.add(arbApproachMarker);
   const questMarker = buildQuestMarker();
+  const diamondTexture = questMarker.material.map;
+  const arbPhotoTexture = createArbPhotoTexture();
   scene.add(questMarker);
   const storeCards = new Map(storeCatalog.map((item) => [item.id, buildStoreCard(item)]));
-  showStoreCategory('Clothing');
+  showStoreCategory('Hoodies');
   const quest = new QuestPlay({
     controller: controllerManager,
     start: DIAG_BLOCK_M,
@@ -3003,9 +3035,10 @@ async function initApp() {
     onChange: (pin, active, view) => {
       mapSystem.questPin = pin;
       mapSystem.questStarts = view.starts;
+      mapSystem.questAreas = view.areas;
       elQuestObjective.hidden = !active;
       elQuestObjective.textContent = view.objective;
-      showQuestJournal(view);
+      showQuestJournal(view, pin);
       renderEconomy();
     },
     notice: showNotice,
@@ -3036,9 +3069,23 @@ async function initApp() {
     action.type = 'button';
     action.className = 'store-buy';
     action.addEventListener('click', () => actOnStoreItem(item.id));
-    card.append(image, details, action);
+    const actions = document.createElement('div');
+    actions.className = 'store-item-actions';
+    actions.append(action);
+    let takeOut;
+    if (item.mode) {
+      takeOut = document.createElement('button');
+      takeOut.type = 'button';
+      takeOut.className = 'store-take-out';
+      takeOut.textContent = item.mode === 'car' ? 'Drive now' : 'Ride now';
+      takeOut.setAttribute('aria-label', `${takeOut.textContent} with ${item.name}`);
+      takeOut.title = item.mode === 'car' ? 'Start downtown on Main Street' : 'Start on the Gallup Park trail';
+      takeOut.addEventListener('click', () => takeOutStoreRide(item));
+      actions.append(takeOut);
+    }
+    card.append(image, details, actions);
     storeItems.append(card);
-    return { card, price, shortfall, action };
+    return { card, price, shortfall, action, takeOut };
   }
 
   function showStoreCategory(category) {
@@ -3051,11 +3098,19 @@ async function initApp() {
     button.addEventListener('click', () => showStoreCategory(button.dataset.storeCategory));
   }
 
-  function showQuestJournal(view) {
+  function showQuestJournal(view, pin) {
+    questHubMarker.visible = pin?.x !== DIAG_BLOCK_M.x || pin?.z !== DIAG_BLOCK_M.z;
     bookStack.visible = Boolean(view.booksPickup);
     if (view.booksPickup) {
       const { x, z } = view.booksPickup;
       bookStack.position.set(x, controllerManager.getGroundHeight(x, z, 'person'), z);
+    }
+    setQuestMarkerImage(questMarker, diamondTexture, arbPhotoTexture, Boolean(view.arbPhoto));
+    const otherApproach = view.areas.find((area) => area !== pin);
+    arbApproachMarker.visible = Boolean(otherApproach);
+    if (otherApproach) {
+      const { x, z } = otherApproach;
+      arbApproachMarker.position.set(x, groundHeight(x, z) + LIFT.lawn + 4.2, z);
     }
     questList.replaceChildren(...view.entries.map((entry) => {
       const button = document.createElement('button');
@@ -3066,9 +3121,10 @@ async function initApp() {
       const action = document.createElement('span');
       const replay = entry.status === 'complete';
       const claimed = playerEconomy.claimedQuestIds.includes(entry.id);
-      const current = view.trackedId === entry.id;
+      const current = view.trackedId === entry.id && entry.status !== 'available';
+      const verb = entry.status === 'available' ? 'Start' : 'Track';
       action.className = 'pop-sub';
-      action.textContent = replay ? 'Replay' : current ? 'Tracked' : claimed ? 'Track' : `Track · ${entry.reward} coins`;
+      action.textContent = replay ? 'Replay' : current ? 'Tracked' : claimed ? verb : `${verb} · ${entry.reward} coins`;
       button.disabled = current && !replay;
       button.append(title, action);
       button.addEventListener('click', () => {
@@ -3078,38 +3134,76 @@ async function initApp() {
     }));
   }
 
+  function openQuestJournal() {
+    if (mapSystem.isFullMapOpen) mapSystem.toggleFullMap(false);
+    questPopover.showPopover();
+    const button = questList.querySelector('button:not(:disabled)') || questPopover.querySelector('button');
+    if (input().kind === 'controller') gamepadControls.focusItem(button);
+    else button.focus({ preventScroll: true });
+  }
+
   function renderEconomy() {
     const coins = playerEconomy.coins;
     const balance = `${coins.toLocaleString()} ${coins === 1 ? 'coin' : 'coins'}`;
     elCoinBalance.textContent = balance;
     elStoreBalance.textContent = balance;
+    const bike = selectedStoreItem(playerEconomy, storeCatalog, 'cyclist');
+    const car = selectedStoreItem(playerEconomy, storeCatalog, 'car');
+    elStoreRides.textContent = `Bike: ${bike?.name ?? 'Default'} · Car: ${car?.name ?? 'Default'}`;
     for (const item of storeCatalog) {
       const { owned, selected, shortfall } = itemState(playerEconomy, item);
       const card = storeCards.get(item.id);
-      card.price.textContent = owned ? `${item.type} · Owned` : `${item.type} · ${item.price} coins`;
-      card.action.textContent = selected ? (item.mode ? 'Selected' : 'Equipped') : owned ? (item.mode ? 'Select' : 'Equip') : 'Buy';
+      const ownership = selected ? ' · Equipped' : owned ? ' · Owned' : '';
+      card.price.textContent = `${item.type} · ${item.price} coins${ownership}`;
+      card.action.textContent = selected ? 'Unequip' : owned ? 'Equip' : 'Buy';
       card.action.setAttribute('aria-label', `${card.action.textContent} ${item.name}`);
-      card.action.disabled = selected || shortfall > 0;
+      card.action.disabled = shortfall > 0;
+      if (card.takeOut) card.takeOut.hidden = !selected;
       card.shortfall.textContent = shortfall ? `You need ${shortfall} more ${shortfall === 1 ? 'coin' : 'coins'}.` : '';
     }
-    controllerManager.setStoreOutfit({
-      hoodie: playerEconomy.ownedItemIds.includes('maize-hoodie') && playerEconomy.selectedMerchId === 'maize-hoodie',
-      shoes: playerEconomy.ownedItemIds.includes('campus-sneakers') && playerEconomy.selectedShoesId === 'campus-sneakers',
-      pants: playerEconomy.ownedItemIds.includes('campus-chinos') && playerEconomy.selectedPantsId === 'campus-chinos'
-    });
+    controllerManager.setStoreOutfit(selectedStoreOutfit(playerEconomy, storeCatalog));
     elStoreFeedback.textContent = '';
   }
 
-  function applyStoreRide(mode) {
+  function isPersonalStoreCar(look) {
+    return isOwnLook(look) || storeCatalog.some((item) => playerEconomy.ownedItemIds.includes(item.id) && matchesStoreCar(look, item));
+  }
+
+  function applyStoreRide(mode, takeOut = false) {
     const item = selectedStoreItem(playerEconomy, storeCatalog, mode);
-    if (!item) return;
-    if (mode === 'cyclist') controllerManager.setCampusBikePaint(item.color);
-    else if (mode === 'car') {
-      const look = controllerManager.carLook;
-      if (isOwnLook(look) && (look.kind !== item.look.kind || look.hex !== item.look.hex)) {
-        controllerManager.restyleCar(item.look);
-      }
+    if (mode === 'cyclist') {
+      controllerManager.setStoreBike(item);
+      if (controllerManager.activeMode === mode) setDialName(controllerManager.entities.cyclist.label);
+      return;
     }
+    if (mode !== 'car') return;
+    const cm = controllerManager;
+    pendingStoreCar = false;
+    if (!takeOut && !isPersonalStoreCar(cm.carLook)) return;
+    if (!item && isOwnLook(cm.carLook)) return;
+    const car = cm.entities.car;
+    if (!matchesStoreCar(cm.carLook, item)) {
+      if (!takeOut && (Math.abs(car.speed) > 0.5 || car.airborne || car.tumble)) {
+        pendingStoreCar = true;
+        return;
+      }
+      cm.restyleCar(item?.look ?? OWN_CAR);
+    }
+    if (item) car.label = item.name;
+    if (cm.activeMode === mode) setDialName(car.label);
+  }
+
+  function takeOutStoreRide(item) {
+    if (!itemState(playerEconomy, item).selected) return;
+    if (item.mode === 'car' && !isPersonalStoreCar(controllerManager.carLook)) {
+      const drop = leaveCurrentCar();
+      const parked = drop && parkedCars.take(null, drop);
+      if (parked?.collider) addColliders([parked.collider]);
+    }
+    applyStoreRide(item.mode, true);
+    storePopover.hidePopover();
+    selectMode(item.mode);
+    goToStart(item.mode);
   }
 
   storePopover.addEventListener('beforetoggle', (event) => {
@@ -3120,6 +3214,8 @@ async function initApp() {
     if (open) {
       playerEconomy = loadPlayerEconomy();
       renderEconomy();
+      applyStoreRide('cyclist');
+      applyStoreRide('car');
     }
   });
 
@@ -3141,15 +3237,16 @@ async function initApp() {
     }
     const { state, action } = transaction;
     if (!save(economySaveKey, state)) {
-      const change = action === 'buy' ? 'purchase' : action === 'equip' ? 'outfit' : 'ride selection';
+      const change = action === 'buy' ? 'purchase' : item.mode ? 'ride selection' : 'outfit';
       elStoreFeedback.textContent = `Could not save the ${change}. Try again.`;
       return;
     }
     playerEconomy = state;
-    if (action !== 'buy') closeStoreButton.focus({ preventScroll: true });
+    if (item.mode && action !== 'buy') applyStoreRide(item.mode);
     renderEconomy();
-    const result = action === 'buy' ? 'purchased' : action === 'equip' ? 'equipped' : 'selected';
-    elStoreFeedback.textContent = `${item.name} ${result}.`;
+    const result = action === 'buy' ? 'purchased' : action === 'unequip' ? 'unequipped' : 'equipped';
+    const next = item.mode && action === 'select' ? ` Choose ${item.mode === 'car' ? 'Drive' : 'Ride'} now to take it out.` : '';
+    elStoreFeedback.textContent = `${item.name} ${result}.${next}`;
   }
 
   function saveQuestProgress(progress) {
@@ -3204,6 +3301,7 @@ async function initApp() {
 
   const openMapBtn = document.getElementById('btn-open-map');
   if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
+  document.getElementById('fullmap-quests-btn').addEventListener('click', openQuestJournal);
 
   if (hudToggleBtn) {
     hudToggleBtn.addEventListener('click', () => {
@@ -3753,6 +3851,7 @@ async function initApp() {
     }
     const outsideQuestEntrance = quest.beforeMovement(mapSystem.isFullMapOpen);
     controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
+    if (pendingStoreCar) applyStoreRide('car');
     quest.afterMovement(outsideQuestEntrance);
     {
       const cm = controllerManager, look = cm.carLook;
@@ -4267,6 +4366,9 @@ async function initApp() {
     // more each run, until the browser runs out and the sound cuts out)
     dispose() { stopFilling?.(); audioSystem.dispose(); golf.dispose(); fishing.dispose(); groundShade.group.removeFromParent(); groundShade.dispose(); split.second?.dispose(); split.view?.dispose(); document.body.classList.remove('split');
       quest.dispose();
+      arbPhotoTexture.dispose();
+      questHubMarker.removeFromParent(); questHubMarker.geometry.dispose(); questHubMarker.material.dispose();
+      arbApproachMarker.removeFromParent(); arbApproachMarker.geometry.dispose(); arbApproachMarker.material.dispose();
       bookStack.removeFromParent(); bookStack.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
       cameraSystem.release(); mapSystem.release(); renderPipeline.dispose(); colorGrade.dispose(); ssrPass?.dispose(); aoPass?.dispose(); scenePass.dispose(); } });
   container.appendChild(renderer.domElement);

@@ -928,15 +928,19 @@ class ThirdPersonControllerManager {
   // =========================================================================
   // 1. PERSON (SKINNED PEDESTRIAN WITH PLANTED-FOOTSTEP IK GAIT, see pedestrians.js)
   // =========================================================================
-  setStoreOutfit({ hoodie, shoes, pants }) {
+  setStoreOutfit({ top, shoes, pants }) {
     const { person, cyclist, kayak } = this.entities;
-    const style = (hoodie ? PERSON_STYLE.MAIZE_HOODIE : 0) | (shoes ? PERSON_STYLE.CAMPUS_SNEAKERS : 0)
-      | (pants ? PERSON_STYLE.CAMPUS_CHINOS : 0);
+    const style = top * PERSON_STYLE.STORE_TOP + shoes * PERSON_STYLE.STORE_SHOES + pants * PERSON_STYLE.STORE_PANTS;
     for (const rig of [person.rig, cyclist.riderRig, kayak.paddlerRig]) rig.setStyle(style);
   }
 
-  setCampusBikePaint(hex) {
-    this.entities.cyclist.frame.material = createCarPaintMaterial(hex);
+  setStoreBike(item) {
+    const bike = this.entities.cyclist;
+    bike.frame.material = createCarPaintMaterial(item?.color ?? 0x0078e8);
+    bike.rearRack.visible = item?.equipment === 'rack' || item?.equipment === 'assist';
+    bike.battery.visible = item?.equipment === 'assist';
+    bike.electricAssist = bike.battery.visible;
+    bike.label = item?.name ?? 'Cyclist';
   }
 
   createPersonEntity() {
@@ -1705,6 +1709,15 @@ class ThirdPersonControllerManager {
     }
     leanPivot.add(crankPivot);
 
+    const rearRack = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.035, 0.35), chromeMat);
+    rearRack.position.set(0, 0.77, -0.56);
+    rearRack.visible = false;
+    const battery = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.13, 0.27), tireMat);
+    battery.position.set(0, 0.51, 0.08);
+    battery.rotation.x = -0.54;
+    battery.visible = false;
+    leanPivot.add(rearRack, battery);
+
     // Skinned rider (see pedestrians.js), posed every frame with its hands on the grips and feet on the pedals; the
     // helmet rides on its head
     const riderCrowd = new PersonCrowd(1, { farDistance: Infinity, hoodie: this.hoodie });
@@ -1734,6 +1747,8 @@ class ThirdPersonControllerManager {
       mesh: root,
       leanPivot,
       frame,
+      rearRack,
+      battery,
       frontWheel,
       rearWheel,
       crankPivot,
@@ -4713,7 +4728,7 @@ class ThirdPersonControllerManager {
     const road = roadCondition();
     const BICYCLE = this._bikeDrive ??= { ...BICYCLE_DRIVE };
     BICYCLE.brake = BICYCLE_DRIVE.brake * road.brake;
-    BICYCLE.acceleration = BICYCLE_DRIVE.acceleration * (1 - 0.5 * (1 - road.pull));
+    BICYCLE.acceleration = BICYCLE_DRIVE.acceleration * (b.electricAssist ? 1.26 : 1) * (1 - 0.5 * (1 - road.pull));
 
     const handbrake = b.speed > 0 ? +this.keys.up : 0;
     let throttle = 0;
@@ -5654,4 +5669,4 @@ live.data.taxiTextures = texturesNow;
 live.accept((next, { changed }) => texturesNow === texturesBefore
   && !changed.some((name) => /\.(create\w*Entity|bindKeyboard)$/.test(name)));
 
-export { ThirdPersonControllerManager, TRAIN_STEP_DOWN };
+export { OWN_CAR, ThirdPersonControllerManager, TRAIN_STEP_DOWN };
