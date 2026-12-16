@@ -37,7 +37,7 @@ import {
   MAIN_ROTOR,
   TAIL_ROTOR
 } from './helicopter.js';
-import { PersonCrowd, PersonRig, PEDESTRIAN_DIVE_DURATION, PERSON_BONES } from './pedestrians.js';
+import { PersonCrowd, PersonRig, PEDESTRIAN_DIVE_DURATION, PERSON_BONES, PERSON_STYLE } from './pedestrians.js';
 import { HEADLIGHTS, createVehicleHeadlight, placeVehicleHeadlight } from './vehicle-lights.js';
 import { SPECIALS, SPECIAL_HANDLING, SPECIAL_REVERSE, createSpecialEntity, stepSpecial, liftAction, liftStep, reseatLift, bladeShove, specialsToPrepare } from './special-vehicles.js';
 import { bryantParkLawn } from './landmarks.js';
@@ -550,8 +550,9 @@ function createGoBluePlateTexture() {
 }
 
 class ThirdPersonControllerManager {
-  constructor(scene, colliders = []) {
+  constructor(scene, colliders = [], { hoodie = false } = {}) {
     this.scene = scene;
+    this.hoodie = hoodie;
     this.colliders = colliders;
     this._colliderCells = null; // built on first use, see nearColliders()
     this.riverScale = 1; // how fast the Huron runs against its usual flow, from the USGS gauge (river-gauge.js)
@@ -925,12 +926,18 @@ class ThirdPersonControllerManager {
   // =========================================================================
   // 1. PERSON (SKINNED PEDESTRIAN WITH PLANTED-FOOTSTEP IK GAIT, see pedestrians.js)
   // =========================================================================
+  setMaizeHoodie(equipped) {
+    const { person, cyclist, kayak } = this.entities;
+    const style = equipped ? PERSON_STYLE.MAIZE_HOODIE : 0;
+    for (const rig of [person.rig, cyclist.riderRig, kayak.paddlerRig]) rig.setStyle(style);
+  }
+
   createPersonEntity() {
     const root = new THREE.Group();
     root.name = 'PlayerPerson';
 
     // One skinned person, posed in world space every frame by its rig (walk, run, turn, jump)
-    const crowd = new PersonCrowd(1, { farDistance: Infinity });
+    const crowd = new PersonCrowd(1, { farDistance: Infinity, hoodie: this.hoodie });
     crowd.meshes.forEach((m) => this.scene.add(m));
     const rig = new PersonRig({ ...PLAYER_LOOK, armSwing: 1.0 });
 
@@ -1693,7 +1700,7 @@ class ThirdPersonControllerManager {
 
     // Skinned rider (see pedestrians.js), posed every frame with its hands on the grips and feet on the pedals; the
     // helmet rides on its head
-    const riderCrowd = new PersonCrowd(1, { farDistance: Infinity });
+    const riderCrowd = new PersonCrowd(1, { farDistance: Infinity, hoodie: this.hoodie });
     riderCrowd.meshes.forEach((m) => this.scene.add(m));
     const riderRig = new PersonRig(PLAYER_LOOK); // the player themselves, as dressed on foot
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 12), helmetMat);
@@ -2063,7 +2070,7 @@ class ThirdPersonControllerManager {
     tiltPivot.add(pedalBoat);
 
     // The paddler (see pedestrians.js), sitting in the cockpit with their hands on the shaft
-    const paddlerCrowd = new PersonCrowd(1, { farDistance: Infinity });
+    const paddlerCrowd = new PersonCrowd(1, { farDistance: Infinity, hoodie: this.hoodie });
     paddlerCrowd.meshes.forEach((m) => this.scene.add(m));
     const paddlerRig = new PersonRig(PLAYER_LOOK);
 

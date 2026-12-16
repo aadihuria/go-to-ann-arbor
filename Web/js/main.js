@@ -1023,7 +1023,7 @@ async function initApp() {
   await showLoadingStage('Preparing player, vehicles and controls...');
   // each box's place in the list, so one let go is found without a search (removeColliders)
   allColliders.forEach((c, i) => { c._at = i; });
-  const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
+  const controllerManager = new ThirdPersonControllerManager(scene, allColliders, { hoodie: true });
   colliderManagers.push(controllerManager);
   controllerManager.knockdowns = knockdowns;
   controllerManager.wireSparks = wireSparks;
@@ -1585,7 +1585,7 @@ async function initApp() {
   const storePopover = document.getElementById('store-popover');
   const elStoreBalance = document.getElementById('store-balance');
   const elHoodiePrice = document.getElementById('store-hoodie-price');
-  const buyHoodieButton = document.getElementById('btn-buy-hoodie');
+  const hoodieActionButton = document.getElementById('store-hoodie-action');
   const closeStoreButton = document.getElementById('btn-close-store');
   const elStoreFeedback = document.getElementById('store-feedback');
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
@@ -3003,11 +3003,13 @@ async function initApp() {
     const balance = `${coins.toLocaleString()} ${coins === 1 ? 'coin' : 'coins'}`;
     elCoinBalance.textContent = balance;
     elStoreBalance.textContent = balance;
-    elHoodiePrice.textContent = `${maizeHoodie.price} coins`;
     const owned = playerEconomy.ownedItemIds.includes(maizeHoodie.id);
+    const equipped = owned && playerEconomy.selectedMerchId === maizeHoodie.id;
     const shortfall = maizeHoodie.price - coins;
-    buyHoodieButton.textContent = owned ? 'Owned' : 'Buy';
-    buyHoodieButton.disabled = owned || shortfall > 0;
+    elHoodiePrice.textContent = owned ? 'Owned' : `${maizeHoodie.price} coins`;
+    hoodieActionButton.textContent = equipped ? 'Equipped' : owned ? 'Equip' : 'Buy';
+    hoodieActionButton.disabled = equipped || (!owned && shortfall > 0);
+    controllerManager.setMaizeHoodie(equipped);
     elStoreFeedback.textContent = !owned && shortfall > 0
       ? `You need ${shortfall} more ${shortfall === 1 ? 'coin' : 'coins'}.` : '';
   }
@@ -3024,26 +3026,27 @@ async function initApp() {
     }
   });
 
-  buyHoodieButton.addEventListener('click', () => {
+  hoodieActionButton.addEventListener('click', () => {
     const saved = loadPlayerEconomy();
-    if (saved.ownedItemIds.includes(maizeHoodie.id) || saved.coins < maizeHoodie.price) {
+    const owned = saved.ownedItemIds.includes(maizeHoodie.id);
+    if (owned ? saved.selectedMerchId === maizeHoodie.id : saved.coins < maizeHoodie.price) {
       playerEconomy = saved;
       renderEconomy();
       return;
     }
-    const updated = {
+    const updated = owned ? { ...saved, selectedMerchId: maizeHoodie.id } : {
       ...saved,
       coins: saved.coins - maizeHoodie.price,
       ownedItemIds: [...saved.ownedItemIds, maizeHoodie.id]
     };
     if (!save(economySaveKey, updated)) {
-      elStoreFeedback.textContent = 'Could not save the purchase. Try again.';
+      elStoreFeedback.textContent = owned ? 'Could not save the outfit. Try again.' : 'Could not save the purchase. Try again.';
       return;
     }
     playerEconomy = updated;
-    closeStoreButton.focus({ preventScroll: true });
+    if (owned) closeStoreButton.focus({ preventScroll: true });
     renderEconomy();
-    elStoreFeedback.textContent = 'Maize Hoodie purchased.';
+    elStoreFeedback.textContent = owned ? 'Maize Hoodie equipped.' : 'Maize Hoodie purchased.';
   });
 
   function isWalkingForQuest(p) {
