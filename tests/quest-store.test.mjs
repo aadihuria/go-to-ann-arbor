@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { QuestPlay } from '../Web/js/quests.js';
+import { QuestPlay, SHIPPED_QUEST_REWARDS } from '../Web/js/quests.js';
+import { catalogForRewards, itemState, selectedStoreItem, transactStoreItem } from '../Web/js/store.js';
 
 const main = readFileSync(new URL('../Web/js/main.js', import.meta.url), 'utf8');
 const diag = readFileSync(new URL('../Web/js/diag-m.js', import.meta.url), 'utf8');
@@ -19,11 +20,11 @@ const rules = [
   sourceBlock(diag, /^const AT = .+$/m, 'the Block M anchor') + '\nconst DIAG_BLOCK_M = AT;',
   sourceBlock(main, /^  let getInWords = [\s\S]*?^  let playerEconomy = .+$/m, 'Store state'),
   ...[
-    'loadPlayerEconomy', 'getInNow', 'getInOrOut', 'renderEconomy', 'claimQuestReward', 'saveQuestProgress'
+    'loadPlayerEconomy', 'getInNow', 'getInOrOut', 'renderEconomy', 'claimQuestReward', 'saveQuestProgress',
+    'actOnStoreItem', 'applyStoreRide'
   ].map((name) => sourceBlock(main, new RegExp(`^  function ${name}\\([^\\n]*\\n[\\s\\S]*?^  }`, 'm'), name)),
   sourceBlock(main, /^  const questMarker = buildQuestMarker\(\);[\s\S]*?^  \}\);/m, 'quest initialization'),
-  sourceBlock(main, /^  storePopover\.addEventListener\('beforetoggle',[\s\S]*?^  \}\);/m, 'Store opening'),
-  sourceBlock(main, /^  hoodieActionButton\.addEventListener\('click',[\s\S]*?^  \}\);/m, 'Store action')
+  sourceBlock(main, /^  storePopover\.addEventListener\('beforetoggle',[\s\S]*?^  \}\);/m, 'Store opening')
 ].join('\n');
 
 const movement = sourceBlock(main, /^    const outsideQuestEntrance = quest\.beforeMovement[^\n]*\n[\s\S]*?^    quest\.afterMovement\(outsideQuestEntrance\);/m, 'quest movement hooks');
@@ -42,31 +43,38 @@ function makeGame(storage = new Map()) {
   const elQuestObjective = {};
   const elCoinBalance = {};
   const elStoreBalance = {};
-  const elHoodiePrice = {};
   const elStoreFeedback = {};
+  const cards = new Map();
+  const rideChanges = [];
   const golf = { active: false, quit() { this.active = false; } };
   let onStoreToggle;
-  let onStoreAction;
   let equipped;
   let rejectSave = false;
   let writes = 0;
-  const hoodieActionButton = { addEventListener(event, handler) {
-    assert.equal(event, 'click');
-    onStoreAction = handler;
-  } };
   const controllerManager = {
     activeMode: 'person',
     entities: { person, car: {} },
     enterOrExit(_parkedCars, _traffic, preview) { return preview ? { mode: 'car' } : null; },
     getGroundHeight() { return 10; },
     resetInput() {},
-    setMaizeHoodie(value) { equipped = value; }
+    carLook: { kind: 'sports', hex: 0xffcb05 },
+    setStoreOutfit(value) { equipped = value.hoodie; },
+    setCampusBikePaint(hex) { rideChanges.push(hex); },
+    restyleCar(look) { this.carLook = look; rideChanges.push(look); }
   };
   const context = {
-    QuestPlay, controllerManager, golf, mapSystem, elQuestObjective, elCoinBalance,
+    QuestPlay, SHIPPED_QUEST_REWARDS, catalogForRewards, itemState, selectedStoreItem, transactStoreItem,
+    controllerManager, golf, mapSystem, elQuestObjective, elCoinBalance,
     buildQuestMarker: () => questMarker, scene: { add() {} },
     showQuestJournal() {},
-    elStoreBalance, elHoodiePrice, elStoreFeedback, hoodieActionButton,
+    elStoreBalance, elStoreFeedback, rideChanges,
+    isOwnLook: (look) => look.kind === 'sports' && look.hex === 0xffcb05,
+    buildStoreCard(item) {
+      const card = { action: { setAttribute() {} }, price: {}, shortfall: {} };
+      cards.set(item.id, card);
+      return card;
+    },
+    showStoreCategory() {},
     cameraSystem: { initialized: false },
     fishing: { active: false }, parkedCars: {},
     trafficSystem: { driveBus() {}, boardBus() {} },
@@ -94,6 +102,8 @@ function makeGame(storage = new Map()) {
     ({
       interact: getInOrOut,
       track: (id, replay) => quest.track(id, replay),
+      actOnStoreItem,
+      applyStoreRide,
       hint: getInNow,
       status: () => quest.status,
       move(dt, elapsed) { ${movement} }
@@ -102,7 +112,8 @@ function makeGame(storage = new Map()) {
 
   return {
     ...hooks, storage, person, notices, mapSystem, questMarker, elQuestObjective,
-    golf, hoodieActionButton, elHoodiePrice, elStoreFeedback,
+    golf, hoodieActionButton: cards.get(hoodieId).action, elHoodiePrice: cards.get(hoodieId).price,
+    hoodieShortfall: cards.get(hoodieId).shortfall, elStoreFeedback, rideChanges, controllerManager,
     setMode(mode) { controllerManager.activeMode = mode; },
     place(position) { Object.assign(person.position, position); },
     walkTo(position) {
@@ -115,7 +126,7 @@ function makeGame(storage = new Map()) {
       this.walkTo(inside);
     },
     openStore() { onStoreToggle({ newState: 'open' }); },
-    actInStore() { onStoreAction(); },
+    actInStore(id = hoodieId) { hooks.actOnStoreItem(id); },
     failSaves(value) { rejectSave = value; },
     get balance() { return elCoinBalance.textContent; },
     get storeBalance() { return elStoreBalance.textContent; },
@@ -224,7 +235,7 @@ test('the Store refreshes the saved wallet and disables an unaffordable Buy', ()
   game.openStore();
   assert.equal(game.storeBalance, '79 coins');
   assert.equal(game.hoodieActionButton.disabled, true);
-  assert.equal(game.elStoreFeedback.textContent, 'You need 1 more coin.');
+  assert.equal(game.hoodieShortfall.textContent, 'You need 1 more coin.');
   game.actInStore();
   assert.equal(game.saved.coins, 79);
   assert.equal(game.writes, 0);
@@ -235,7 +246,7 @@ test('buying the hoodie deducts 80 coins once, and equipping it survives reload'
   game.interact();
   game.finishWalk();
   game.openStore();
-  assert.equal(game.elHoodiePrice.textContent, '80 coins');
+  assert.equal(game.elHoodiePrice.textContent, 'Pullover · 80 coins');
   game.actInStore();
   assert.equal(game.balance, '20 coins');
   assert.equal(game.storeBalance, '20 coins');
@@ -334,4 +345,28 @@ test('Arb releases a 400-coin first-clear economy and replay preserves the walle
   assert.equal(replay.balance, '400 coins');
   assert.equal(replay.saved.questProgress.arbStage, 'complete');
   assert.equal(replay.saved.claimedQuestIds.filter((id) => id === 'walk-into-the-arb').length, 1);
+});
+
+test('Store ride selection persists and is applied at the ride entry point without replacing a borrowed car', () => {
+  const storage = new Map([['playerEconomy', JSON.stringify({ coins: 400, ownedItemIds: ['campus-bike'] })]]);
+  const game = makeGame(storage);
+  game.actInStore('compact-hatchback');
+  game.actInStore('compact-hatchback');
+  game.actInStore('campus-bike');
+  assert.equal(game.balance, '80 coins');
+  assert.equal(game.rideChanges.length, 0);
+  assert.equal(game.saved.selectedCarId, 'compact-hatchback');
+  assert.equal(game.saved.selectedBikeId, 'campus-bike');
+
+  const reloaded = makeGame(storage);
+  reloaded.applyStoreRide('cyclist');
+  assert.equal(reloaded.rideChanges[0], 0x237867);
+  reloaded.controllerManager.carLook = { kind: 'sedan', hex: 0x333333 };
+  reloaded.applyStoreRide('car');
+  assert.equal(reloaded.rideChanges.length, 1);
+  reloaded.controllerManager.carLook = { kind: 'sports', hex: 0xffcb05 };
+  reloaded.applyStoreRide('car');
+  assert.equal(reloaded.controllerManager.carLook.kind, 'coupe');
+  assert.equal(reloaded.controllerManager.carLook.hex, 0x3567ac);
+  assert.equal(reloaded.balance, '80 coins');
 });

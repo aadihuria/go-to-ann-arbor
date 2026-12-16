@@ -928,10 +928,15 @@ class ThirdPersonControllerManager {
   // =========================================================================
   // 1. PERSON (SKINNED PEDESTRIAN WITH PLANTED-FOOTSTEP IK GAIT, see pedestrians.js)
   // =========================================================================
-  setMaizeHoodie(equipped) {
+  setStoreOutfit({ hoodie, shoes, pants }) {
     const { person, cyclist, kayak } = this.entities;
-    const style = equipped ? PERSON_STYLE.MAIZE_HOODIE : 0;
+    const style = (hoodie ? PERSON_STYLE.MAIZE_HOODIE : 0) | (shoes ? PERSON_STYLE.CAMPUS_SNEAKERS : 0)
+      | (pants ? PERSON_STYLE.CAMPUS_CHINOS : 0);
     for (const rig of [person.rig, cyclist.riderRig, kayak.paddlerRig]) rig.setStyle(style);
+  }
+
+  setCampusBikePaint(hex) {
+    this.entities.cyclist.frame.material = createCarPaintMaterial(hex);
   }
 
   createPersonEntity() {
@@ -1728,6 +1733,7 @@ class ThirdPersonControllerManager {
       label: 'Cyclist',
       mesh: root,
       leanPivot,
+      frame,
       frontWheel,
       rearWheel,
       crankPivot,

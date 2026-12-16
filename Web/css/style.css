@@ -652,11 +652,41 @@ body.hud-minimized .icon-show {
 .store-popover .store-balance { margin-bottom: 12px; color: #ffcb05; font-size: 13px; }
 .store-price { color: var(--text-2); font-size: 13px; }
 
+.store-categories,
+.store-items {
+  display: grid;
+  gap: 6px;
+}
+
+.store-categories {
+  grid-template-columns: repeat(3, 1fr);
+  margin-bottom: 8px;
+}
+
+.store-categories button {
+  min-height: 36px;
+  padding: 4px;
+  border-radius: 8px;
+  color: var(--text-2);
+}
+
+.store-categories button[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+
 .store-item {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) auto;
+  gap: 8px;
   padding: 12px;
   border: 1px solid var(--glass-border);
   border-radius: 10px;
 }
+
+.store-item[hidden] { display: none; }
+.store-item img { width: 68px; height: auto; border-radius: 6px; }
+.store-item .store-shortfall { color: var(--text-2); font-size: 11px; }
 
 .store-buy {
   min-width: 66px;

@@ -196,7 +196,7 @@
     </div>
   </div>
 
-  <section id="quest-popover" class="popover store-popover" popover data-side="below" data-anchor="hud-toolbar" aria-labelledby="quest-title">
+  <section id="quest-popover" class="popover store-popover" popover data-side="below" data-anchor="hud-toolbar" data-align="hud-toolbar" aria-labelledby="quest-title">
     <div class="store-header">
       <h2 id="quest-title">Quests</h2>
       <button class="icon-btn" type="button" popovertarget="quest-popover" popovertargetaction="hide" aria-label="Close quests">
@@ -206,7 +206,7 @@
     <div id="quest-list"></div>
   </section>
 
-  <section id="store-popover" class="popover store-popover" popover data-side="below" data-anchor="hud-toolbar" aria-labelledby="store-title">
+  <section id="store-popover" class="popover store-popover" popover data-side="below" data-anchor="hud-toolbar" data-align="hud-toolbar" aria-labelledby="store-title">
     <div class="store-header">
       <h2 id="store-title">Store</h2>
       <button id="btn-close-store" class="icon-btn" type="button" popovertarget="store-popover" popovertargetaction="hide" aria-label="Close store">
@@ -214,13 +214,12 @@
       </button>
     </div>
     <p id="store-balance" class="store-balance" role="status"></p>
-    <div class="store-item">
-      <div>
-        <h3>Maize Hoodie</h3>
-        <p id="store-hoodie-price" class="store-price"></p>
-      </div>
-      <button id="store-hoodie-action" class="store-buy" type="button" aria-describedby="store-hoodie-price store-feedback">Buy</button>
+    <div id="store-categories" class="store-categories" role="group" aria-label="Store categories">
+      <button type="button" data-store-category="Clothing" aria-pressed="true">Clothing</button>
+      <button type="button" data-store-category="Bikes" aria-pressed="false">Bikes</button>
+      <button type="button" data-store-category="Cars" aria-pressed="false">Cars</button>
     </div>
+    <div id="store-items" class="store-items"></div>
     <p id="store-feedback" class="store-feedback" role="status"></p>
   </section>
 

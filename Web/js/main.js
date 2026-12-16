@@ -18,7 +18,8 @@ import { buildCityGrid, restoreCityGrid } from './city-grid.js';
 import { buildOutskirts, paintTown } from './outskirts.js';
 import { buildLandmarks } from './landmarks.js';
 import { DIAG_BLOCK_M, buildQuestMarker } from './diag-m.js';
-import { QuestPlay } from './quests.js';
+import { QuestPlay, SHIPPED_QUEST_REWARDS } from './quests.js';
+import { catalogForRewards, itemState, selectedStoreItem, transactStoreItem } from './store.js';
 import { buildRailways } from './railways.js';
 import { pumpSpots, canopyFootprints, insideCanopy } from './gas-stations.js';
 import { buildParkedCars } from './parked-cars.js';
@@ -1587,8 +1588,8 @@ async function initApp() {
   const questPopover = document.getElementById('quest-popover');
   const questList = document.getElementById('quest-list');
   const elStoreBalance = document.getElementById('store-balance');
-  const elHoodiePrice = document.getElementById('store-hoodie-price');
-  const hoodieActionButton = document.getElementById('store-hoodie-action');
+  const storeItems = document.getElementById('store-items');
+  const storeCategories = document.querySelectorAll('[data-store-category]');
   const closeStoreButton = document.getElementById('btn-close-store');
   const elStoreFeedback = document.getElementById('store-feedback');
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
@@ -1684,7 +1685,7 @@ async function initApp() {
   // On foot, what F would do now (what's in reach, looked for each quarter second below): '' with nothing near hides it
   let getInWords = '';
   const startQuestWords = 'Start Quest';
-  const maizeHoodie = { id: 'maize-hoodie', price: 80 };
+  const storeCatalog = catalogForRewards(SHIPPED_QUEST_REWARDS);
   const economySaveKey = 'playerEconomy';
   let playerEconomy = loadPlayerEconomy();
   function loadPlayerEconomy() {
@@ -1908,6 +1909,7 @@ async function initApp() {
     if (jump && mode === 'person') { getInOrOut(); return; }
     const here = left.position, there = cm.entities[mode].position;
     const close = Math.hypot(there.x - here.x, there.z - here.z) < 40;
+    applyStoreRide(mode);
     selectMode(mode);
     if (jump) { left.leftEmpty = true; left.coasting = true; }
     if (!close) { goToStart(mode); return; }
@@ -1936,6 +1938,8 @@ async function initApp() {
     cm.setMode('person');
     if (GROUND_KINDS.has(cm.entities.car.machine)) { const c = cm.entities.car; airportPart.made.leaveGround(c.position.x, c.position.z, c.heading, cartYaws(c)); }
     if (!isOwnLook(cm.carLook)) cm.restyleCar({ kind: 'sports', hex: 0xffcb05, style: 0 });
+    applyStoreRide('car');
+    applyStoreRide('cyclist');
     // (and a train they drove or left standing back on its timetable: railways.js)
     railways.home?.();
     roadWork.home();
@@ -2014,6 +2018,7 @@ async function initApp() {
     const s = SCENIC_STARTS[mode];
     if (!s) return;
     endChampionFlyover();
+    applyStoreRide(mode);
     // (the kayak's own start is in the cascades, where the motorboat can't go: it's left floating where it was)
     if (mode === 'kayak' && controllerManager.entities.kayak.boat === 'motorboat') { stowBoat(); controllerManager.dressBoat('kayak'); }
     if (s.atAirport != null) startInHelicopter(s); else controllerManager.teleportActiveTo(s.x, s.z, s.heading, s.above ? groundHeight(s.x, s.z) + s.above : null);
@@ -2987,6 +2992,8 @@ async function initApp() {
   scene.add(bookStack);
   const questMarker = buildQuestMarker();
   scene.add(questMarker);
+  const storeCards = new Map(storeCatalog.map((item) => [item.id, buildStoreCard(item)]));
+  showStoreCategory('Clothing');
   const quest = new QuestPlay({
     controller: controllerManager,
     start: DIAG_BLOCK_M,
@@ -3006,6 +3013,43 @@ async function initApp() {
     progress: playerEconomy.questProgress,
     saveProgress: saveQuestProgress
   });
+  applyStoreRide('cyclist');
+  applyStoreRide('car');
+
+  function buildStoreCard(item) {
+    const card = document.createElement('div');
+    card.className = 'store-item';
+    const image = document.createElement('img');
+    image.src = item.image;
+    image.alt = item.imageAlt;
+    image.width = 68;
+    image.height = 49;
+    const details = document.createElement('div');
+    const name = document.createElement('h3');
+    name.textContent = item.name;
+    const price = document.createElement('p');
+    price.className = 'store-price';
+    const shortfall = document.createElement('p');
+    shortfall.className = 'store-shortfall';
+    details.append(name, price, shortfall);
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'store-buy';
+    action.addEventListener('click', () => actOnStoreItem(item.id));
+    card.append(image, details, action);
+    storeItems.append(card);
+    return { card, price, shortfall, action };
+  }
+
+  function showStoreCategory(category) {
+    for (const button of storeCategories) {
+      button.setAttribute('aria-pressed', String(button.dataset.storeCategory === category));
+    }
+    for (const item of storeCatalog) storeCards.get(item.id).card.hidden = item.category !== category;
+  }
+  for (const button of storeCategories) {
+    button.addEventListener('click', () => showStoreCategory(button.dataset.storeCategory));
+  }
 
   function showQuestJournal(view) {
     bookStack.visible = Boolean(view.booksPickup);
@@ -3039,15 +3083,33 @@ async function initApp() {
     const balance = `${coins.toLocaleString()} ${coins === 1 ? 'coin' : 'coins'}`;
     elCoinBalance.textContent = balance;
     elStoreBalance.textContent = balance;
-    const owned = playerEconomy.ownedItemIds.includes(maizeHoodie.id);
-    const equipped = owned && playerEconomy.selectedMerchId === maizeHoodie.id;
-    const shortfall = maizeHoodie.price - coins;
-    elHoodiePrice.textContent = owned ? 'Owned' : `${maizeHoodie.price} coins`;
-    hoodieActionButton.textContent = equipped ? 'Equipped' : owned ? 'Equip' : 'Buy';
-    hoodieActionButton.disabled = equipped || (!owned && shortfall > 0);
-    controllerManager.setMaizeHoodie(equipped);
-    elStoreFeedback.textContent = !owned && shortfall > 0
-      ? `You need ${shortfall} more ${shortfall === 1 ? 'coin' : 'coins'}.` : '';
+    for (const item of storeCatalog) {
+      const { owned, selected, shortfall } = itemState(playerEconomy, item);
+      const card = storeCards.get(item.id);
+      card.price.textContent = owned ? `${item.type} · Owned` : `${item.type} · ${item.price} coins`;
+      card.action.textContent = selected ? (item.mode ? 'Selected' : 'Equipped') : owned ? (item.mode ? 'Select' : 'Equip') : 'Buy';
+      card.action.setAttribute('aria-label', `${card.action.textContent} ${item.name}`);
+      card.action.disabled = selected || shortfall > 0;
+      card.shortfall.textContent = shortfall ? `You need ${shortfall} more ${shortfall === 1 ? 'coin' : 'coins'}.` : '';
+    }
+    controllerManager.setStoreOutfit({
+      hoodie: playerEconomy.ownedItemIds.includes('maize-hoodie') && playerEconomy.selectedMerchId === 'maize-hoodie',
+      shoes: playerEconomy.ownedItemIds.includes('campus-sneakers') && playerEconomy.selectedShoesId === 'campus-sneakers',
+      pants: playerEconomy.ownedItemIds.includes('campus-chinos') && playerEconomy.selectedPantsId === 'campus-chinos'
+    });
+    elStoreFeedback.textContent = '';
+  }
+
+  function applyStoreRide(mode) {
+    const item = selectedStoreItem(playerEconomy, storeCatalog, mode);
+    if (!item) return;
+    if (mode === 'cyclist') controllerManager.setCampusBikePaint(item.color);
+    else if (mode === 'car') {
+      const look = controllerManager.carLook;
+      if (isOwnLook(look) && (look.kind !== item.look.kind || look.hex !== item.look.hex)) {
+        controllerManager.restyleCar(item.look);
+      }
+    }
   }
 
   storePopover.addEventListener('beforetoggle', (event) => {
@@ -3067,28 +3129,28 @@ async function initApp() {
     touchControls.setEnabled(!controllerManager.keysSuspended);
   });
 
-  hoodieActionButton.addEventListener('click', () => {
+  function actOnStoreItem(id) {
+    const item = storeCatalog.find((entry) => entry.id === id);
+    if (!item) return;
     const saved = loadPlayerEconomy();
-    const owned = saved.ownedItemIds.includes(maizeHoodie.id);
-    if (owned ? saved.selectedMerchId === maizeHoodie.id : saved.coins < maizeHoodie.price) {
+    const transaction = transactStoreItem(saved, item);
+    if (!transaction) {
       playerEconomy = saved;
       renderEconomy();
       return;
     }
-    const updated = owned ? { ...saved, selectedMerchId: maizeHoodie.id } : {
-      ...saved,
-      coins: saved.coins - maizeHoodie.price,
-      ownedItemIds: [...saved.ownedItemIds, maizeHoodie.id]
-    };
-    if (!save(economySaveKey, updated)) {
-      elStoreFeedback.textContent = owned ? 'Could not save the outfit. Try again.' : 'Could not save the purchase. Try again.';
+    const { state, action } = transaction;
+    if (!save(economySaveKey, state)) {
+      const change = action === 'buy' ? 'purchase' : action === 'equip' ? 'outfit' : 'ride selection';
+      elStoreFeedback.textContent = `Could not save the ${change}. Try again.`;
       return;
     }
-    playerEconomy = updated;
-    if (owned) closeStoreButton.focus({ preventScroll: true });
+    playerEconomy = state;
+    if (action !== 'buy') closeStoreButton.focus({ preventScroll: true });
     renderEconomy();
-    elStoreFeedback.textContent = owned ? 'Maize Hoodie equipped.' : 'Maize Hoodie purchased.';
-  });
+    const result = action === 'buy' ? 'purchased' : action === 'equip' ? 'equipped' : 'selected';
+    elStoreFeedback.textContent = `${item.name} ${result}.`;
+  }
 
   function saveQuestProgress(progress) {
     const updated = { ...loadPlayerEconomy(), questProgress: progress };

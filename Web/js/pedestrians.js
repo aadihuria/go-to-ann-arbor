@@ -26,6 +26,7 @@ import {
   smoothstep
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CAMPUS_CHINO_COLOR, CAMPUS_SNEAKER_COLOR } from './store.js';
 
 // Skinned characters for pedestrian-system.js and the player controllers.
 // Each crowd level uses one instanced draw, with 15-bone poses in a storage buffer and seeded appearance.
@@ -752,7 +753,7 @@ function buildPersonGeometry(detail = 1, hoodie = false) {
 // ============================================================================
 const PACK_COLORS = [0x1f2a44, 0x1c1c1e, 0x55585d, 0xb8952a, 0x5e2430, 0x2f4a3a, 0x00274c, 0x3a3a3a];
 const MAIZE = 0xffcb05, MICHIGAN_BLUE = 0x00274c;
-const STYLE = { MAIZE_BLUE: 2, CASUAL: 4, MAIZE_HOODIE: 8 }; // flags added to info.y (female 0/1) in a rig's pose
+const STYLE = { MAIZE_BLUE: 2, CASUAL: 4, MAIZE_HOODIE: 8, CAMPUS_SNEAKERS: 16, CAMPUS_CHINOS: 32 };
 const COAT_COLORS = [0x2b3a52, 0x33332f, 0x8a6a44, 0x5a2f2f, 0x4f5238, 0x6a6a66, 0x222024, 0x7d3f22];
 const COAT_COLORS_F = [0x7a2630, 0xb89a72, 0x2e3e5c, 0x1f1d22, 0xc9c1b2, 0x5b6b4a, 0x8c5a7a, 0x3c3c40];
 const SHIRT_COLORS = [0xe8e6e0, 0xb8c4d8, 0xcfc8b8, 0x9aa7b8];
@@ -788,7 +789,10 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
   // Lamp: female is the 1s bit of info.y, wearing maize or Michigan blue the 2s, dressed casually (no tailored jacket
   // whatever the hash says) the 4s; pedestrian-system.js sets the flags by where and when each one's out
   const femaleOf = fract(info.y.mul(0.5)).mul(2.0);
-  const maizeHoodie = hoodie ? step(STYLE.MAIZE_HOODIE - 0.5, info.y) : float(0);
+  const wearing = (flag) => hoodie ? fract(info.y.div(flag).floor().mul(0.5)).mul(2.0) : float(0);
+  const maizeHoodie = wearing(STYLE.MAIZE_HOODIE);
+  const campusSneakers = wearing(STYLE.CAMPUS_SNEAKERS);
+  const campusChinos = wearing(STYLE.CAMPUS_CHINOS);
 
   mat.positionNode = Fn(() => {
     const skin = attribute('skin', 'vec4');
@@ -832,7 +836,7 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
 
   const female = femaleOf;
   const maizeBlue = fract(info.y.mul(0.5).floor().mul(0.5)).mul(2.0);
-  const casual = step(3.5, info.y);
+  const casual = max(fract(info.y.mul(0.25).floor().mul(0.5)).mul(2.0), maizeHoodie);
   const lane = (salt) => fract(sin(info.x.add(salt).mul(12.9898)).mul(43758.5453));
   const skinCol = vertexStage(pickColorFromPalette(SKIN_COLORS, lane(17.0))).toVar();
   const hairCol = vertexStage(pickColorFromPalette(HAIR_COLORS, lane(3.0))).toVar();
@@ -844,20 +848,21 @@ function createPersonMaterial(pose, detail = 1, hoodie = false) {
   ), color(MAIZE), maizeHoodie)).toVar();
   const shirtCol = vertexStage(pickColorFromPalette(SHIRT_COLORS, lane(71.0))).toVar();
   const legsCol = vertexStage(
-    mix(pickColorFromPalette(LEG_COLORS, lane(47.0)), pickColorFromPalette(LEG_COLORS_F, lane(47.0)), female)
+    mix(mix(pickColorFromPalette(LEG_COLORS, lane(47.0)), pickColorFromPalette(LEG_COLORS_F, lane(47.0)), female),
+      color(CAMPUS_CHINO_COLOR), campusChinos)
   ).toVar();
   const bald = vertexStage(step(lane(41.0), 0.08).mul(float(1.0).sub(female))).toVar();
   // Lamp: a tailored jacket (lapels, shirt V) on about three in ten (the New York original's 58% was a Manhattan
   // office crowd's), on none in maize and blue, and on fewer on campus and in the neighbourhoods (`casual`)
   const tailored = vertexStage(step(0.7, lane(89.0)).mul(float(1.0).sub(maizeBlue)).mul(float(1.0).sub(casual))).toVar();
   const hemY = vertexStage(mix(mix(0.955, 0.88, female), 1.0, lane(61.0))).toVar();
-  const sneaker = vertexStage(step(0.4, lane(5.0))).toVar();
+  const sneaker = vertexStage(max(step(0.4, lane(5.0)), campusSneakers)).toVar();
   const upperCol = vertexStage(
-    mix(
+    mix(mix(
       mix(color(0x201e1c), color(0x4a3524), lane(23.0)),
       mix(color(0x252b32), color(0xc8c3b8), step(0.55, lane(31.0))),
       sneaker
-    )
+    ), color(CAMPUS_SNEAKER_COLOR), campusSneakers)
   ).toVar();
   const soleCol = vertexStage(mix(color(0x191816), color(0xd5d1c8), sneaker)).toVar();
   // Lamp: backpacks (their straps over the shoulders, front and back)

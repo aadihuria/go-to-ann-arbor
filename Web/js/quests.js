@@ -12,6 +12,7 @@ const ARB = {
   gate: { x: 1948.2, z: 420.1, name: 'Nichols Arboretum · Geddes entrance' },
   trail: { x: 1952.6, z: 372.5, name: 'Nichols Arboretum · Trail junction' }
 };
+export const SHIPPED_QUEST_REWARDS = [REWARD, BOOKS.reward, ARB.reward];
 
 function within({ x, z }, point, radius) {
   return Boolean(point) && Math.hypot(x - point.x, z - point.z) <= radius;
