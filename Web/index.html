@@ -175,6 +175,7 @@
       <button id="btn-open-map" class="tool-btn" type="button" title="Full Ann Arbor street map [M]">
         <svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="tool-label">Map</span><kbd data-key="KeyM" data-pad="MENU">M</kbd>
       </button>
+      <button id="btn-open-store" class="tool-btn" type="button" popovertarget="store-popover">Store</button>
       <span class="toolbar-divider" aria-hidden="true"></span>
       <button id="btn-record" class="tool-btn icon-only" type="button" title="Record a video" aria-label="Record a video" aria-pressed="false">
         <svg class="icon" aria-hidden="true"><use href="#i-record"/></svg><span class="rec-time" hidden></span>
@@ -193,6 +194,24 @@
       </button>
     </div>
   </div>
+
+  <section id="store-popover" class="popover store-popover" popover data-side="below" data-anchor="hud-toolbar" aria-labelledby="store-title">
+    <div class="store-header">
+      <h2 id="store-title">Store</h2>
+      <button id="btn-close-store" class="icon-btn" type="button" popovertarget="store-popover" popovertargetaction="hide" aria-label="Close store">
+        <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <p id="store-balance" class="store-balance" role="status"></p>
+    <div class="store-item">
+      <div>
+        <h3>Maize Hoodie</h3>
+        <p id="store-hoodie-price" class="store-price"></p>
+      </div>
+      <button id="btn-buy-hoodie" class="store-buy" type="button" aria-describedby="store-hoodie-price store-feedback">Buy</button>
+    </div>
+    <p id="store-feedback" class="store-feedback" role="status"></p>
+  </section>
 
   <!-- Reset: everything back where a first play starts -->
   <div id="reset-popover" class="popover" popover data-side="below" data-anchor="hud-toolbar" aria-label="Reset game">
@@ -271,6 +290,10 @@
 
   <!-- Bottom-Center: Third-Person Mode Switcher & Controls Guide -->
   <footer class="hud hud-bottom-center">
+    <div class="quest-hud">
+      <div id="hud-quest-objective" class="panel quest-objective" role="status" hidden>Walk to the School of Kinesiology</div>
+      <div id="hud-coin-balance" class="panel coin-balance" role="status">0 coins</div>
+    </div>
     <div id="hud-controls-hint" class="controls-hint"></div>
     <nav id="mode-switch" class="panel mode-switch" aria-label="Third-Person Navigation Mode">
       <span class="mode-indicator" aria-hidden="true"></span>

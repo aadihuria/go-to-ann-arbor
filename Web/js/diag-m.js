@@ -15,7 +15,7 @@ const M = [
   [0, 1], [0, 0.84], [0.08, 0.84], [0.08, 0.16], [0, 0.16]
 ];
 
-function buildQuestMarker(top) {
+function buildQuestMarker() {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const ctx = canvas.getContext('2d');
@@ -40,10 +40,9 @@ function buildQuestMarker(top) {
   const material = new THREE.SpriteNodeMaterial({ map, alphaTest: 0.5, toneMapped: false });
   material.addEventListener('dispose', () => map.dispose());
   const marker = new THREE.Sprite(material);
-  // The landmark teardown disposes its geometries, so keep a copy of the shared sprite quad.
+  // Give the marker its own copy of the shared sprite quad for teardown.
   marker.geometry = marker.geometry.clone();
-  marker.name = 'DiagQuestMarker';
-  marker.position.set(AT.x, top + 4.2, AT.z);
+  marker.name = 'QuestMarker';
   marker.scale.set(2.4, 2.4, 1);
   return marker;
 }
@@ -80,8 +79,7 @@ function buildDiagM(group) {
     group.add(m);
     m.updateMatrixWorld(true);
   }
-  group.add(buildQuestMarker(top));
   return true;
 }
 
-export { AT as DIAG_BLOCK_M, buildDiagM };
+export { AT as DIAG_BLOCK_M, buildDiagM, buildQuestMarker };
